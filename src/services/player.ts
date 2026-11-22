@@ -1692,7 +1692,15 @@ export default class {
           return;
         }
 
-        console.error(`Playback buffer failed after playback began for guild ${this.guildId}: ${sanitizeFfmpegError(error)}`);
+        // Skip/Stop/Seek beenden den laufenden Stream vorzeitig - die Audio-
+        // Pipeline meldet das als ERR_STREAM_PREMATURE_CLOSE. Das ist kein
+        // Fehler, sondern gewollt; echte Abbrueche loggt der ffmpeg-'error'-Handler.
+        if ((error as {code?: string})?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
+          debug(`Playback stream closed early for guild ${this.guildId} (skip/stop/seek).`);
+        } else {
+          console.error(`Playback buffer failed after playback began for guild ${this.guildId}: ${sanitizeFfmpegError(error)}`);
+        }
+
         destroyCacheWrite();
       };
 

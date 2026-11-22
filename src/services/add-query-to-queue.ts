@@ -242,7 +242,11 @@ export default class AddQueryToQueue {
         return song;
       }
 
-      if (!e.message.includes('404')) {
+      // sponsorblock-api meldet 404 als "[SponsorBlock] Not Found" mit e.status = 404
+      // (ohne "404" im Text) - heisst nur: keine Segmente fuer dieses Video.
+      const status = (e as Error & {status?: number}).status;
+      const isNotFound = status === 404 || e.message.includes('404') || e.message.includes('Not Found');
+      if (!isNotFound) {
         // Don't log 404 response, it just means that there are no segments for given video
         console.warn(`Could not fetch skip segments for "${song.url}" :`, e);
       }
