@@ -128,7 +128,9 @@ const nextFromSeed = async (guildId: string, seedId: string, exclude: Set<string
  * noch kein Song gespielt wurde (Radio-Startpunkt).
  */
 export const findAutoplaySong = async (player: Player, fallbackSeed?: string): Promise<SongMetadata | null> => {
-  const history = player.getHistory();
+  // Beim Vorbereiten läuft der letzte Song noch und zählt deshalb mit.
+  const current = player.getCurrent();
+  const history = current ? [...player.getHistory(), current] : player.getHistory();
   const exclude = new Set([...(recentIds.get(player.guildId) ?? []), ...history.map(song => song.url)]);
 
   // Vom letzten Song aus suchen; klappt das nicht, vom vorletzten usw.
@@ -197,12 +199,19 @@ export const setAutoplayClient = (client: Client) => {
   botUserId = client.user?.id;
 };
 
-/** Wird vom Player aufgerufen, wenn die Warteschlange zu Ende ist. */
-export const queueEndHandler = async (player: Player): Promise<QueuedSong | null> => {
+/**
+ * Wird vom Player kurz vor und am Ende der Warteschlange aufgerufen. `prepared`
+ * ist der vorab gesuchte Song; er gilt nur, wenn Autoplay/Radio noch an ist.
+ */
+export const queueEndHandler = async (player: Player, prepared?: QueuedSong | null): Promise<QueuedSong | null> => {
   const extras = await getGuildExtras(player.guildId);
   const radio = Boolean(extras.radioChannelId && extras.radioChannelId === player.getVoiceChannelId());
   if (!extras.autoplay && !radio) {
     return null;
+  }
+
+  if (prepared) {
+    return prepared;
   }
 
   const song = await findAutoplaySong(player, radio ? extras.radioSeed : undefined);
@@ -210,7 +219,7 @@ export const queueEndHandler = async (player: Player): Promise<QueuedSong | null
     return null;
   }
 
-  const last = player.getHistory().at(-1);
+  const last = player.getCurrent() ?? player.getHistory().at(-1);
   return {
     ...song,
     addedInChannelId: last?.addedInChannelId ?? player.getVoiceChannelId() ?? '',

@@ -1237,6 +1237,60 @@ describe('OPS-11 yt-dlp extraction and ffmpeg handoff', () => {
     stream.destroy();
   });
 
+  const makeAutoplayPlayer = () => {
+    const {internals, next: suggestion} = makePrefetchPlayer();
+    const player = internals as unknown as Player;
+    const state = internals as unknown as {queue: QueuedSong[]; finishQueue(): Promise<void>};
+    state.queue.pop();
+    player.voiceConnection = {} as never;
+    const handler = vi.fn(async (_player: Player, prepared?: QueuedSong | null) => prepared ?? suggestion);
+    player.queueEndHandler = handler;
+    const play = vi.spyOn(player, 'play').mockResolvedValue(undefined);
+    return {handler, internals, play, player, state, suggestion};
+  };
+
+  it('prepares the autoplay song and its URL before the last song ends', async () => {
+    const {handler, internals, play, player, state, suggestion} = makeAutoplayPlayer();
+
+    internals.positionInSeconds = 3_600 - 120;
+    internals.prefetchNextSongIfDue();
+    expect(handler).not.toHaveBeenCalled();
+
+    internals.positionInSeconds = 3_600 - 60;
+    internals.prefetchNextSongIfDue();
+    internals.prefetchNextSongIfDue();
+    await flushAsyncWork();
+    expect(handler).toHaveBeenCalledOnce();
+    expect(dependencyMocks.execa).toHaveBeenCalledOnce();
+    expect(state.queue).toHaveLength(1);
+
+    player.manualForward(1);
+    await state.finishQueue();
+    expect(handler).toHaveBeenLastCalledWith(player, suggestion);
+    expect(player.getCurrent()).toBe(suggestion);
+    expect(play).toHaveBeenCalledOnce();
+
+    const stream = await internals.getStream(suggestion);
+    expect(dependencyMocks.execa).toHaveBeenCalledOnce();
+    stream.destroy();
+  });
+
+  it('drops the prepared autoplay song when another song was queued', async () => {
+    const {handler, internals, player, state, suggestion} = makeAutoplayPlayer();
+
+    internals.positionInSeconds = 3_600 - 10;
+    internals.prefetchNextSongIfDue();
+    await flushAsyncWork();
+    const requested = {...suggestion, title: 'Requested', url: 'requested01'};
+    player.add(requested);
+    player.manualForward(1);
+    expect(player.getCurrent()).toBe(requested);
+
+    player.manualForward(1);
+    await state.finishQueue();
+    expect(handler).toHaveBeenLastCalledWith(player, null);
+  });
+
   it('extracts again when the prefetch failed', async () => {
     dependencyMocks.execa.mockRejectedValueOnce({stderr: 'ERROR: transient extractor failure'});
     const {internals, next} = makePrefetchPlayer();

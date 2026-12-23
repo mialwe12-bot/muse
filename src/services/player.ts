@@ -124,8 +124,11 @@ export default class {
   public guildId: string;
   public loopCurrentSong = false;
   public loopCurrentQueue = false;
-  /** Autoplay/Radio: liefert am Ende der Warteschlange den nächsten Song (oder null). */
-  public queueEndHandler?: (player: this) => Promise<QueuedSong | null>;
+  /**
+   * Autoplay/Radio: liefert am Ende der Warteschlange den nächsten Song (oder null).
+   * `prepared` ist ein schon während des letzten Songs gesuchter Vorschlag.
+   */
+  public queueEndHandler?: (player: this, prepared?: QueuedSong | null) => Promise<QueuedSong | null>;
   /** Wird bei jeder Änderung an Warteschlange/Wiedergabe aufgerufen (Speichern für Neustarts). */
   public onStateChange?: () => void;
   private currentChannel: VoiceChannel | undefined;
@@ -152,6 +155,8 @@ export default class {
   private readonly ageRestrictedFallbackResolver?: AgeRestrictedFallbackResolver;
   private disconnectTimer: NodeJS.Timeout | null = null;
   private prefetchedMedia?: {song: QueuedSong; fetchedAt: number; mediaSource: Promise<YtDlpMediaSource | null>};
+  /** Autoplay-Vorschlag, der nach `after` laufen soll. Steht bewusst nicht in der Warteschlange. */
+  private preparedAutoplay?: {after: QueuedSong; song: Promise<QueuedSong | null>};
 
   private readonly channelToSpeakingUsers: Map<string, Set<string>> = new Map();
   private volumeBeforeVoiceActivity?: number;
@@ -270,6 +275,7 @@ export default class {
     this.voiceConnectionGeneration++;
     this.pendingConnection = undefined;
     this.prefetchedMedia = undefined;
+    this.preparedAutoplay = undefined;
     this.playbackAttempts.invalidate();
     this.voiceActivitySessionGeneration++;
 
@@ -1259,6 +1265,11 @@ export default class {
   private prefetchNextSongIfDue(): void {
     const current = this.getCurrent();
     const next = this.queue[this.queuePosition + 1];
+    if (current && !next) {
+      this.prepareAutoplayIfDue(current);
+      return;
+    }
+
     if (!current || !next || this.loopCurrentSong || this.prefetchedMedia?.song === next) {
       return;
     }
@@ -1272,6 +1283,32 @@ export default class {
       return null;
     });
     this.prefetchedMedia = {song: next, fetchedAt: Date.now(), mediaSource};
+  }
+
+  // Läuft der letzte Song der Warteschlange, den Autoplay-Song samt Audio-Link
+  // schon jetzt holen. Sonst entstehen zwischen den Songs mehrere Sekunden Stille.
+  private prepareAutoplayIfDue(current: QueuedSong): void {
+    if (!this.queueEndHandler || !this.voiceConnection || current.isLive
+      || this.loopCurrentSong || this.loopCurrentQueue || this.preparedAutoplay?.after === current
+      || current.length - this.positionInSeconds > PREFETCH_LEAD_SECONDS) {
+      return;
+    }
+
+    const song = this.queueEndHandler(this).catch((error: unknown) => {
+      debug(`Autoplay preparation failed for guild ${this.guildId}: ${sanitizeFfmpegError(error)}`);
+      return null;
+    });
+    const prepared = {after: current, song};
+    this.preparedAutoplay = prepared;
+
+    void song.then(next => {
+      // Inzwischen übersprungen, getrennt oder etwas eingereiht: nichts vorladen.
+      if (next && this.preparedAutoplay === prepared && this.getCurrent() === current
+        && !this.queue[this.queuePosition + 1]) {
+        this.prefetchedMedia = undefined;
+        this.prepareAudio(next);
+      }
+    });
   }
 
   private async takePrefetchedMediaSource(song: QueuedSong): Promise<YtDlpMediaSource | null> {
@@ -1488,9 +1525,12 @@ export default class {
     if (this.queueEndHandler && this.voiceConnection) {
       const version = this.currentQueueEntryVersion;
       const connection = this.voiceConnection;
+      const prepared = this.preparedAutoplay;
+      this.preparedAutoplay = undefined;
       let next: QueuedSong | null = null;
       try {
-        next = await this.queueEndHandler(this);
+        const suggestion = prepared && prepared.after === this.queue.at(-1) ? await prepared.song : null;
+        next = await this.queueEndHandler(this, suggestion);
       } catch (error: unknown) {
         console.warn(`Autoplay failed for guild ${this.guildId}: ${sanitizeFfmpegError(error)}`);
       }
