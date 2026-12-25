@@ -21,11 +21,11 @@ const available = new Map<string, CustomEmoji>();
 
 /** Normales Emoji (ohne Variation Selector) → Name der Bilddatei. */
 const BY_UNICODE: Record<string, string> = {
-  '✅': 'success', '👍': 'success', '🚫': 'error', '❌': 'error', '⛔': 'error', '⚠': 'warning',
+  '✅': 'success', '👍': 'success', '🚫': 'error', '❌': 'error', '⛔': 'lock', '⚠': 'warning',
   '⏳': 'clock', '⌛': 'clock', '⏰': 'clock', '➕': 'plus', '🔑': 'key', '⚙': 'settings',
   '🗑': 'trash', '🧹': 'trash', '⭐': 'star', '🎵': 'music', '📝': 'lyrics', '📜': 'queue', '🏁': 'flag',
   '▶': 'play', '⏸': 'pause', '⏹': 'stop', '⏮': 'previous', '⏭': 'next', '⏪': 'rewind', '⏩': 'forward',
-  '🔀': 'shuffle', '🔁': 'loop', '🔄': 'loop', '🔂': 'loop_one', '🔇': 'mute', '🔉': 'volume_low', '🔊': 'volume_high',
+  '🔀': 'shuffle', '🔁': 'loop', '🔄': 'restart', '🔂': 'loop_one', '🔇': 'mute', '🔉': 'volume_low', '🔊': 'volume_high',
 };
 
 const LEADING_EMOJI = /^(\p{Extended_Pictographic})\uFE0F?(?=\s|$)/u;

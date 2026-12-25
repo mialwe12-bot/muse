@@ -17,66 +17,89 @@ OUT = ROOT / 'src' / 'assets' / 'emojis'
 CHROME = sys.argv[1] if len(sys.argv) > 1 else r'C:\Program Files\Google\Chrome\Application\chrome.exe'
 SIZE, SCALE, COLUMNS = 128, 2, 8
 
-PURPLE = ('#B57BEE', '#7B3FC4')
-GREEN = ('#4FD68A', '#1F9D57')
-RED = ('#FF7A7D', '#D9363B')
-AMBER = ('#FFC857', '#E08E0B')
-
-LINE = 'fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"'
-SPEAKER = '<path d="M30 53h15l21-18v58L45 75H30z" fill="#fff" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>'
+BLUE, GREEN, RED, ORANGE = '#6571FF', '#2FBF71', '#F04A4F', '#FF8A1F'
+YELLOW, PINK, TEAL, GREY = '#FFCB1F', '#F0509B', '#1FB5AC', '#A3AEBF'
+WHITE = '#FFFFFF'
+# Deckkraft der dunklen Grundform; so passt sie auf helle und dunkle Oberflächen.
+DIM = .42
 
 
-def solid(path):
-    return f'<path d="{path}" fill="#fff" stroke="#fff" stroke-width="8" stroke-linejoin="round"/>'
+def solid(path, opacity=1):
+    """Gefüllte Form mit leicht runden Ecken."""
+    return f'<path d="{path}" fill="C" stroke="C" stroke-width="8" stroke-linejoin="round" opacity="{opacity}"/>'
 
 
-def line(path, extra=''):
-    return f'<path d="{path}" {LINE} {extra}/>'
+def line(path, width=12, opacity=1, color='C'):
+    return f'<path d="{path}" fill="none" stroke="{color}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round" opacity="{opacity}"/>'
 
 
-PLAY = solid('M48 36l42 28-42 28z')
-PAUSE = solid('M43 38h11v52H43z M74 38h11v52H74z')
-STOP = solid('M42 42h44v44H42z')
-LOOP = line('M34 60v-4a14 14 0 0 1 14-14h42 M80 30l12 12-12 12 M94 68v4a14 14 0 0 1-14 14H38 M48 98L36 86l12-12')
-LOOP_ONE = LOOP + '<path d="M59 60l7-5v20" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>'
+def disc(x=64, y=64, r=56, opacity=DIM):
+    return f'<circle cx="{x}" cy="{y}" r="{r}" fill="C" opacity="{opacity}"/>'
+
+
+def with_badge(base, glyph, name):
+    """Kleines rundes Badge unten rechts, mit freigestelltem Rand zur Grundform."""
+    return (f'<mask id="{name}"><path d="M0 0h128v128H0z" fill="#fff"/><circle cx="96" cy="96" r="36" fill="#000"/></mask>'
+            f'<g mask="url(#{name})">{base}</g><circle cx="96" cy="96" r="29" fill="C"/>{glyph}')
+
+
+SHIELD = solid('M64 12l44 15v33c0 28-18 46-44 56-26-10-44-28-44-56V27z', DIM)
+PLAY = disc() + solid('M50 40l38 24-38 24z')
+PAUSE = disc() + solid('M44 42h10v44H44z M74 42h10v44H74z')
+STOP = disc() + solid('M46 46h36v36H46z')
+LOOP_TOP = line('M18 60v-8a22 22 0 0 1 22-22h64 M88 12l18 18-18 18', 13)
+LOOP_BOTTOM = line('M110 68v8a22 22 0 0 1-22 22H24 M40 80L22 98l18 18', 13, DIM)
+SPEAKER = solid('M14 48h20l28-24v80L34 80H14z', .6)
+
+
+def loop_one(name):
+    one = '#5865F2' if name.endswith('plain') else '#fff'
+    # Nur der Pfeil: den Rest der unteren Linie verdeckt das Badge.
+    arrow = line('M62 98H24 M40 80L22 98l18 18', 13, DIM)
+    return with_badge(LOOP_TOP + arrow, line('M89 87l9-7v32', 9, 1, one), name)
+
 
 GLYPHS = {
-    'play': (PURPLE, PLAY),
-    'pause': (PURPLE, PAUSE),
+    'play': (BLUE, PLAY),
+    'pause': (BLUE, PAUSE),
     'stop': (RED, STOP),
-    'previous': (PURPLE, solid('M88 38v52L52 64z') + line('M38 38v52')),
-    'next': (PURPLE, solid('M40 38v52l36-26z') + line('M90 38v52')),
-    'rewind': (PURPLE, solid('M62 42v44L34 64z M94 42v44L66 64z')),
-    'forward': (PURPLE, solid('M34 42v44l28-22z M66 42v44l28-22z')),
-    'queue': (PURPLE, line('M34 42h60 M34 64h34 M34 86h34') + solid('M82 66l16 11-16 11z')),
-    'shuffle': (PURPLE, line('M30 44h12c20 0 22 40 42 40h12 M30 84h12c8 0 13-6 17-13 M67 57c4-7 9-13 17-13h12 M88 32l12 12-12 12 M88 72l12 12-12 12')),
-    'loop': (PURPLE, LOOP),
-    'loop_one': (PURPLE, LOOP_ONE),
-    'mute': (PURPLE, SPEAKER + line('M80 54l20 20 M100 54L80 74')),
-    'volume_low': (PURPLE, SPEAKER + line('M80 52a17 17 0 0 1 0 24')),
-    'volume_high': (PURPLE, SPEAKER + line('M80 52a17 17 0 0 1 0 24 M91 40a34 34 0 0 1 0 48')),
-    'music': (PURPLE, line('M52 86V42l38-8v44') + '<circle cx="42" cy="86" r="13" fill="#fff"/><circle cx="80" cy="78" r="13" fill="#fff"/>'),
-    'lyrics': (PURPLE, line('M36 40h56 M36 56h40 M36 72h56 M36 88h28')),
-    'star': (PURPLE, solid('M64 32l10 21 23 3-17 16 4 23-20-11-20 11 4-23-17-16 23-3z')),
-    'settings': (PURPLE, line('M34 44h60 M34 64h60 M34 84h60') + ''.join(
-        f'<circle cx="{x}" cy="{y}" r="10" fill="#fff" stroke="#8E50D2" stroke-width="5"/>' for x, y in ((78, 44), (48, 64), (70, 84)))),
-    'key': (PURPLE, '<circle cx="47" cy="64" r="15" fill="none" stroke="#fff" stroke-width="11"/>' + line('M64 64h34v14 M82 64v11')),
-    'plus': (GREEN, line('M64 38v52 M38 64h52', 'style="stroke-width:13"')),
-    'trash': (PURPLE, line('M36 44h56 M54 44v-9h20v9 M43 46l4 47h34l4-47 M57 60v19 M71 60v19', 'style="stroke-width:8"')),
-    'flag': (PURPLE, line('M42 34v62') + solid('M46 38h44l-10 15 10 15H46z')),
-    'success': (GREEN, line('M38 66l18 18 35-38', 'style="stroke-width:14"')),
-    'error': (RED, line('M44 44l40 40 M84 44L44 84', 'style="stroke-width:14"')),
-    'warning': (AMBER, line('M64 34v36', 'style="stroke-width:14"') + '<circle cx="64" cy="92" r="8.5" fill="#fff"/>'),
-    'clock': (AMBER, '<circle cx="64" cy="64" r="31" fill="none" stroke="#fff" stroke-width="10"/>' + line('M64 47v18l12 8', 'style="stroke-width:9"')),
+    'previous': (BLUE, solid('M106 24v80L44 64z') + line('M20 24v80', 14, DIM)),
+    'next': (BLUE, solid('M22 24v80l62-40z') + line('M108 24v80', 14, DIM)),
+    'rewind': (BLUE, solid('M62 28v72L12 64z') + solid('M116 28v72L78 73V55z', DIM)),
+    'forward': (BLUE, solid('M66 28v72l50-36z') + solid('M12 28v72l38-27V55z', DIM)),
+    'queue': (TEAL, with_badge(solid('M18 16h84v92H18z', DIM) + line('M32 38h56 M32 62h56 M32 86h30', 10),
+                               '<path d="M89 84l18 12-18 12z" fill="#fff" stroke="#fff" stroke-width="5" stroke-linejoin="round"/>', 'queue')),
+    'shuffle': (BLUE, line('M12 92h16c34 0 38-56 72-56h12 M96 18l18 18-18 18', 13)
+                + line('M12 36h16c10 0 17 5 23 12 M77 80c6 7 13 12 23 12h12 M96 74l18 18-18 18', 13, DIM)),
+    'loop': (BLUE, LOOP_TOP + LOOP_BOTTOM),
+    'loop_one': (BLUE, loop_one('loop_one')),
+    'restart': (BLUE, disc() + line('M42 50a27 27 0 1 1-4 22 M38 34v19h19', 11)),
+    'mute': (GREY, SPEAKER + line('M84 48l32 32 M116 48L84 80', 13, 1, RED)),
+    'volume_low': (GREY, SPEAKER + line('M82 46a26 26 0 0 1 0 36', 12)),
+    'volume_high': (GREY, SPEAKER + line('M82 46a26 26 0 0 1 0 36 M98 26a54 54 0 0 1 0 76', 12)),
+    'music': (PINK, '<path d="M46 96V30l62-14v66" fill="none" stroke="C" stroke-width="13" stroke-linejoin="round" opacity=".5"/>'
+              + disc(32, 98, 20, 1) + disc(94, 84, 20, 1)),
+    'lyrics': (PINK, solid('M22 14h84v100H22z', DIM) + line('M38 36h52 M38 56h52 M38 76h52 M38 96h26', 9)),
+    'star': (YELLOW, '<path d="M64 10l17 35 39 5-29 27 8 39-35-19-35 19 8-39L8 50l39-5z" fill="C" stroke="C" stroke-width="8" stroke-linejoin="round"/>'
+             '<path d="M64 6v93l35 19 5-3-9-37 27-26-2-5-37-6z" fill="#D98F00" opacity=".45"/>'),
+    'settings': (GREY, line('M16 30h96 M16 64h96 M16 98h96', 11, DIM) + disc(86, 30, 15, 1) + disc(40, 64, 15, 1) + disc(76, 98, 15, 1)),
+    'key': (YELLOW, line('M62 64h52v22 M92 66v16', 13, .5) + '<circle cx="38" cy="64" r="22" fill="none" stroke="C" stroke-width="15"/>'),
+    'plus': (GREEN, with_badge(''.join(solid(f'M16 {y}h96v18H16z', DIM) + disc(30, y + 9, 5, 1) + line(f'M50 {y + 9}h40', 7) for y in (16, 54, 92)),
+                               line('M96 82v28 M82 96h28', 9, 1, WHITE), 'plus')),
+    'trash': (RED, solid('M26 44h76l-7 70H33z', DIM) + line('M16 32h96 M48 30V16h32v14 M50 60v38 M64 60v38 M78 60v38', 10)),
+    'flag': (GREEN, line('M24 14v102', 13, DIM) + solid('M36 20h74L94 45l16 25H36z')),
+    'lock': (RED, solid('M20 56h88v56H20z', DIM) + line('M38 54V38a26 26 0 0 1 52 0v16', 13) + disc(64, 78, 9, 1) + line('M64 80v16', 8)),
+    'success': (GREEN, SHIELD + line('M42 64l16 16 30-32', 15)),
+    'error': (RED, SHIELD + line('M46 46l36 36 M82 46L46 82', 15)),
+    'warning': (ORANGE, solid('M64 16l52 92H12z', DIM) + line('M64 46v28', 14) + disc(64, 95, 8.5, 1)),
+    'clock': (ORANGE, disc() + line('M64 32v34l22 14', 13)),
 }
-# Weiße Symbole ohne Hintergrund für farbige Buttons.
-PLAIN = {'play_plain': PLAY, 'pause_plain': PAUSE, 'stop_plain': STOP, 'loop_one_plain': LOOP_ONE}
+# Weiße Fassung für farbige Buttons.
+PLAIN = {'play_plain': PLAY, 'pause_plain': PAUSE, 'stop_plain': STOP, 'loop_one_plain': loop_one('loop_one_plain')}
 
 
-def badge(name, colors, glyph):
-    return (f'<svg viewBox="0 0 128 128"><defs><linearGradient id="{name}" x1="0" y1="0" x2="0" y2="1">'
-            f'<stop stop-color="{colors[0]}"/><stop offset="1" stop-color="{colors[1]}"/></linearGradient></defs>'
-            f'<rect x="4" y="4" width="120" height="120" rx="34" fill="url(#{name})"/>{glyph}</svg>')
+def icon(color, glyph):
+    return f'<svg viewBox="0 0 128 128">{glyph}</svg>'.replace('"C"', f'"{color}"')
 
 
 def bar(part, step):
@@ -86,28 +109,29 @@ def bar(part, step):
     clip = f'{part}{step}'
     return (f'<svg viewBox="0 0 128 128"><clipPath id="{clip}"><path d="{shape}"/></clipPath><g clip-path="url(#{clip})">'
             f'<path d="{shape}" fill="#80848E" fill-opacity=".45"/>'
-            f'<rect x="{left}" y="40" width="{(right - left) * step / 4}" height="48" fill="#A463E6"/></g></svg>')
+            f'<rect x="{left}" y="40" width="{(right - left) * step / 4}" height="48" fill="{BLUE}"/></g></svg>')
 
 
 def equalizer():
+    """Vier hüpfende Balken vor einer dunklen Spur (GIF kennt keine Halbtransparenz)."""
     frames = []
     count = 12
     for index in range(count):
         frame = Image.new('P', (SIZE, SIZE), 0)
-        frame.putpalette([0, 0, 0, 0xA4, 0x63, 0xE6] + [0] * 750)
+        frame.putpalette([0, 0, 0, 0x65, 0x71, 0xFF, 0x3B, 0x41, 0x86] + [0] * 747)
         draw = ImageDraw.Draw(frame)
         for column, (phase, speed) in enumerate(((0, 1), (.35, 2), (.7, 1), (.15, 2))):
             level = .5 + .5 * math.sin(2 * math.pi * (index * speed / count + phase))
-            height = 26 + round(74 * level)
-            x = 12 + column * 28
-            draw.rectangle((x, 114 - height, x + 19, 114), fill=1)
+            x = 8 + column * 30
+            draw.rounded_rectangle((x, 10, x + 21, 118), 10, fill=2)
+            draw.rounded_rectangle((x, 118 - 30 - round(74 * level), x + 21, 118), 10, fill=1)
         frames.append(frame)
     frames[0].save(OUT / 'equalizer.gif', save_all=True, append_images=frames[1:], duration=90, loop=0, transparency=0, disposal=2)
 
 
 def main():
-    images = {name: badge(name, *spec) for name, spec in GLYPHS.items()}
-    images |= {name: f'<svg viewBox="0 0 128 128"><g transform="translate(64 64) scale(1.45) translate(-64 -64)">{glyph}</g></svg>' for name, glyph in PLAIN.items()}
+    images = {name: icon(*spec) for name, spec in GLYPHS.items()}
+    images |= {name: icon(WHITE, glyph) for name, glyph in PLAIN.items()}
     images |= {f'bar_{part}_{step}': bar(part, step) for part in ('start', 'middle', 'end') for step in range(5)}
 
     rows = math.ceil(len(images) / COLUMNS)
