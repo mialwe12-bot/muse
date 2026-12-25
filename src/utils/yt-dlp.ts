@@ -363,6 +363,10 @@ const extractMedia = async (url: string, playlistLimit?: number, useYouTubeCooki
       const detail = error.stderr?.trim() ?? error.shortMessage ?? 'Unknown yt-dlp error';
       const extractionError = `yt-dlp failed to extract media: ${detail}`;
 
+      if (/confirm you.{1,3}re not a bot/i.test(detail)) {
+        throw new Error('YouTube blockt gerade Abrufe von meinem Server (Bot-Prüfung). Versuch es in ein paar Minuten noch einmal.');
+      }
+
       const unavailableReason = getMediaUnavailableReason(detail);
       if (unavailableReason) {
         throw new YtDlpMediaUnavailableError(extractionError, unavailableReason);

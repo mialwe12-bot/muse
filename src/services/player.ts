@@ -40,6 +40,9 @@ import {buildPlayingMessageEmbed} from '../utils/build-embed.js';
 import {getSoundCloudMediaSource, getYouTubeMediaSource, YtDlpMediaUnavailableError, type YtDlpMediaSource} from '../utils/yt-dlp.js';
 import {Setting} from '@prisma/client';
 import {DEFAULT_PLAYING_MESSAGE_UPDATE_INTERVAL_SECONDS} from '../utils/constants.js';
+import {getSizeWithoutBots} from '../utils/channels.js';
+import {getGuildExtras} from '../utils/guild-extras.js';
+import {notice} from '../utils/embeds.js';
 
 export {DEFAULT_VOLUME, MediaSource, STATUS};
 export type {AgeRestrictedFallbackResolver, PlayerEvents, QueuedPlaylist, QueuedSong, SongMetadata};
@@ -52,6 +55,11 @@ const PREFETCH_LEAD_SECONDS = 60;
 const PREFETCH_MAX_AGE_MS = 10 * 60 * 1000;
 const VOICE_CONNECTION_ATTEMPTS = 3;
 const VOICE_CONNECTION_ATTEMPT_TIMEOUT_MS = 20_000;
+/** So lange darf eine bestehende Sprachverbindung weg sein, bevor sie neu aufgebaut wird. */
+const VOICE_CONNECTION_STALL_TIMEOUT_MS = 20_000;
+const MEDIA_EXTRACTION_RETRY_DELAY_MS = 3_000;
+/** So viele Songs dürfen beim automatischen Weiterspielen nacheinander scheitern. */
+const MAX_AUTO_ADVANCE_FAILURES = 3;
 
 const sanitizeFfmpegError = (error: unknown) => {
   const detail = error instanceof Error ? error.message : String(error);
@@ -154,6 +162,9 @@ export default class {
   private readonly fileCache: FileCacheProvider;
   private readonly ageRestrictedFallbackResolver?: AgeRestrictedFallbackResolver;
   private disconnectTimer: NodeJS.Timeout | null = null;
+  private voiceStallTimer?: NodeJS.Timeout;
+  private isAutoAdvancing = false;
+  private autoAdvanceFailures = 0;
   private prefetchedMedia?: {song: QueuedSong; fetchedAt: number; mediaSource: Promise<YtDlpMediaSource | null>};
   /** Autoplay-Vorschlag, der nach `after` laufen soll. Steht bewusst nicht in der Warteschlange. */
   private preparedAutoplay?: {after: QueuedSong; song: Promise<QueuedSong | null>};
@@ -226,7 +237,11 @@ export default class {
 
     this.currentChannel = channel;
     this.channelToSpeakingUsers.clear();
-    await this.waitForVoiceConnectionReady(voiceConnection);
+    try {
+      await this.waitForVoiceConnectionReady(voiceConnection);
+    } catch (error: unknown) {
+      await this.replaceStalledConnection(voiceConnection, error);
+    }
   }
 
   /** Resolve known audio while an initial voice connection becomes ready. */
@@ -263,7 +278,12 @@ export default class {
       throw new Error('Nicht mit einem Sprachkanal verbunden.');
     }
 
-    await this.waitForVoiceConnectionReady(voiceConnection);
+    try {
+      await this.waitForVoiceConnectionReady(voiceConnection);
+    } catch (error: unknown) {
+      return this.replaceStalledConnection(voiceConnection, error);
+    }
+
     if (this.voiceConnection !== voiceConnection) {
       throw new Error('Die Sprachverbindung hat sich beim Verbinden geändert.');
     }
@@ -278,14 +298,19 @@ export default class {
     this.preparedAutoplay = undefined;
     this.playbackAttempts.invalidate();
     this.voiceActivitySessionGeneration++;
+    this.clearVoiceStallTimer();
 
-    if (this.voiceConnection) {
+    // Nach einem gescheiterten Neuaufbau gibt es nur noch den AudioPlayer.
+    if (this.voiceConnection || this.audioPlayer) {
       if (this.status === STATUS.PLAYING) {
         this.pause();
       }
 
       this.loopCurrentSong = false;
-      destroyVoiceConnection(this.voiceConnection);
+      if (this.voiceConnection) {
+        destroyVoiceConnection(this.voiceConnection);
+      }
+
       this.stopAudioPlayer(true);
 
       this.voiceConnection = null;
@@ -740,6 +765,7 @@ export default class {
         }
 
         debug(`Voice connection state changed: ${oldState.status} -> ${newState.status}`);
+        this.watchForVoiceStall(voiceConnection, newState.status);
 
         if (this.voiceConnection === voiceConnection
           && newState.status === VoiceConnectionStatus.Ready
@@ -1022,6 +1048,14 @@ export default class {
       return;
     }
 
+    // Beim automatischen Weiterspielen wartet niemand auf eine Fehlermeldung:
+    // lieber den nächsten Song versuchen, als wegen eines Fehlers zu verstummen.
+    if (this.isAutoAdvancing && ++this.autoAdvanceFailures < MAX_AUTO_ADVANCE_FAILURES) {
+      console.warn(`Skipping failed track for guild ${this.guildId} (${getMediaIdentifierForLog(playback.song)}): ${sanitizeFfmpegError(error)}`);
+      await this.advancePastUnplayableTrack();
+      return;
+    }
+
     throw error;
   }
 
@@ -1084,8 +1118,8 @@ export default class {
         return null;
       }
 
-      mediaSource ??= await this.fetchMediaSource(song);
-      if (!isCurrent()) {
+      mediaSource ??= await this.fetchMediaSourceWithRetry(song, isCurrent);
+      if (!mediaSource || !isCurrent()) {
         return null;
       }
 
@@ -1161,6 +1195,12 @@ export default class {
     }
 
     this.playPositionInterval = setInterval(() => {
+      // Ohne Sprachverbindung hält der AudioPlayer von selbst an.
+      const audioStatus = this.audioPlayer?.state?.status;
+      if (audioStatus !== undefined && audioStatus === AudioPlayerStatus.AutoPaused) {
+        return;
+      }
+
       this.positionInSeconds++;
       this.secondsSincePlayingMessageUpdate++;
       // Reuse the playback clock so paused and idle time never trigger edits.
@@ -1259,6 +1299,21 @@ export default class {
     return song.source === MediaSource.SoundCloud
       ? getSoundCloudMediaSource(song.url)
       : getYouTubeMediaSource(song.url);
+  }
+
+  /** YouTube lehnt einzelne Abrufe vorübergehend ab; ein zweiter Versuch klappt oft. */
+  private async fetchMediaSourceWithRetry(song: QueuedSong, isCurrent: () => boolean): Promise<YtDlpMediaSource | null> {
+    try {
+      return await this.fetchMediaSource(song);
+    } catch (error: unknown) {
+      if (error instanceof YtDlpMediaUnavailableError || !isCurrent()) {
+        throw error;
+      }
+
+      console.warn(`Media lookup failed for guild ${this.guildId} (${getMediaIdentifierForLog(song)}), retrying: ${sanitizeFfmpegError(error)}`);
+      await sleep(MEDIA_EXTRACTION_RETRY_DELAY_MS);
+      return isCurrent() ? this.fetchMediaSource(song) : null;
+    }
   }
 
   // Resolving early lets any yt-dlp available_at wait elapse while the current song plays.
@@ -1396,7 +1451,125 @@ export default class {
   }
 
   private async waitForVoiceConnectionReady(voiceConnection: VoiceConnection): Promise<void> {
-    await entersState(voiceConnection, VoiceConnectionStatus.Ready, 60_000);
+    await entersState(voiceConnection, VoiceConnectionStatus.Ready, VOICE_CONNECTION_STALL_TIMEOUT_MS);
+  }
+
+  /**
+   * Bricht die Verbindung zum Sprachserver ab, wartet @discordjs/voice in
+   * „signalling“ ohne Zeitlimit auf Discord und meldet nie „disconnected“.
+   * Dann greift recoverVoiceConnection nicht, und der Bot hinge für immer fest.
+   */
+  private watchForVoiceStall(voiceConnection: VoiceConnection, status: VoiceConnectionStatus): void {
+    if (this.voiceConnection !== voiceConnection) {
+      return;
+    }
+
+    if (status === VoiceConnectionStatus.Ready || status === VoiceConnectionStatus.Destroyed) {
+      this.clearVoiceStallTimer();
+      return;
+    }
+
+    // Beim ersten Verbinden kümmert sich connectWithRetries um Zeitlimits.
+    if (this.voiceStallTimer || this.pendingConnection || status === VoiceConnectionStatus.Disconnected) {
+      return;
+    }
+
+    this.voiceStallTimer = setTimeout(() => {
+      this.voiceStallTimer = undefined;
+      void this.recoverStalledConnection(voiceConnection).catch((error: unknown) => {
+        console.error(`Voice reconnect failed for guild ${this.guildId}: ${sanitizeFfmpegError(error)}`);
+      });
+    }, VOICE_CONNECTION_STALL_TIMEOUT_MS);
+  }
+
+  private clearVoiceStallTimer(): void {
+    clearTimeout(this.voiceStallTimer);
+    this.voiceStallTimer = undefined;
+  }
+
+  private async recoverStalledConnection(voiceConnection: VoiceConnection): Promise<void> {
+    const isStalled = () => this.voiceConnection === voiceConnection
+      && !this.pendingConnection
+      && (voiceConnection.state.status === VoiceConnectionStatus.Signalling
+        || voiceConnection.state.status === VoiceConnectionStatus.Connecting);
+    if (!isStalled()) {
+      return;
+    }
+
+    // Das Gehen der Zuhörer wird ohne Verbindung nicht ausgewertet, also hier nachholen.
+    const shouldStay = await this.hasReasonToStay();
+    if (!isStalled()) {
+      return;
+    }
+
+    if (shouldStay) {
+      await this.reconnect(voiceConnection);
+    } else {
+      this.disconnect();
+    }
+  }
+
+  private async hasReasonToStay(): Promise<boolean> {
+    const {currentChannel} = this;
+    if (!currentChannel || getSizeWithoutBots(currentChannel) > 0) {
+      return true;
+    }
+
+    const [{leaveIfNoListeners}, {radioChannelId}] = await Promise.all([
+      getGuildSettings(this.guildId),
+      getGuildExtras(this.guildId),
+    ]);
+    return !leaveIfNoListeners || radioChannelId === currentChannel.id;
+  }
+
+  private async replaceStalledConnection(voiceConnection: VoiceConnection, cause: unknown): Promise<VoiceConnection> {
+    if (this.pendingConnection) {
+      await this.pendingConnection.promise;
+    } else if (this.voiceConnection === voiceConnection && this.currentChannel) {
+      await this.reconnect(voiceConnection);
+    } else {
+      throw cause;
+    }
+
+    const replacement = this.voiceConnection;
+    if (!replacement) {
+      throw new Error('Nicht mit einem Sprachkanal verbunden.');
+    }
+
+    return replacement;
+  }
+
+  /** Baut die Verbindung zum selben Kanal neu auf. Warteschlange, Song und Position bleiben. */
+  private async reconnect(voiceConnection: VoiceConnection): Promise<void> {
+    const channel = this.currentChannel!;
+    const generation = this.voiceConnectionGeneration;
+    console.warn(`Voice connection for guild ${this.guildId} is stuck in ${voiceConnection.state.status}, reconnecting.`);
+
+    this.clearVoiceStallTimer();
+    this.channelToSpeakingUsers.clear();
+    this.suppressVoiceWhenPeopleAreSpeaking(0);
+    destroyVoiceConnection(voiceConnection);
+
+    const promise = this.connectWithRetries(channel, generation).then(() => {
+      if (this.audioPlayer) {
+        this.voiceConnection?.subscribe(this.audioPlayer);
+      }
+    });
+    this.pendingConnection = {channelId: channel.id, promise};
+
+    try {
+      await promise;
+    } catch (error: unknown) {
+      if (generation === this.voiceConnectionGeneration) {
+        this.disconnect();
+      }
+
+      throw error;
+    } finally {
+      if (this.pendingConnection?.promise === promise) {
+        this.pendingConnection = undefined;
+      }
+    }
   }
 
   private async advancePastUnplayableTrack(): Promise<void> {
@@ -1470,6 +1643,35 @@ export default class {
   }
 
   private async onAudioPlayerIdle(_oldState: AudioPlayerState, newState: AudioPlayerState): Promise<void> {
+    this.isAutoAdvancing = true;
+    this.autoAdvanceFailures = 0;
+    try {
+      await this.advanceAfterIdle(newState);
+    } finally {
+      this.isAutoAdvancing = false;
+      const gaveUp = this.autoAdvanceFailures >= MAX_AUTO_ADVANCE_FAILURES;
+      if (this.voiceConnection && (gaveUp || (this.autoAdvanceFailures > 0 && this.status === STATUS.IDLE))) {
+        await this.reportFailedAdvance(gaveUp);
+      }
+    }
+  }
+
+  private async reportFailedAdvance(gaveUp: boolean): Promise<void> {
+    if (gaveUp) {
+      const {secondsToWaitAfterQueueEmpties} = await getGuildSettings(this.guildId);
+      this.scheduleDisconnect(secondsToWaitAfterQueueEmpties, () => this.status !== STATUS.PLAYING);
+    }
+
+    const description = gaveUp
+      ? `${MAX_AUTO_ADVANCE_FAILURES} Songs nacheinander ließen sich nicht laden. Mit \`/resume\` versuche ich es noch einmal.`
+      : 'Der letzte Song ließ sich nicht laden, und danach kam nichts mehr.';
+    await this.currentChannel?.send({embeds: [notice('warn', '⚠️ Wiedergabe angehalten', description)]})
+      .catch((error: unknown) => {
+        debug(`Could not report failed playback for guild ${this.guildId}: ${String(error)}`);
+      });
+  }
+
+  private async advanceAfterIdle(newState: AudioPlayerState): Promise<void> {
     if (newState.status === AudioPlayerStatus.Idle && this.status === STATUS.PLAYING) {
       this.listeningSession?.endTrack('completed');
     }
@@ -1547,6 +1749,7 @@ export default class {
         return;
       }
     }
+
     // Let the response restore its original acknowledgment after the queue empties.
     if (this.playingMessage) {
       this.playingMessage.terminalState = 'finished';
@@ -1557,15 +1760,24 @@ export default class {
     const settings = await getGuildSettings(this.guildId);
 
     const {secondsToWaitAfterQueueEmpties} = settings;
-    if (secondsToWaitAfterQueueEmpties !== 0) {
-      this.disconnectTimer = setTimeout(() => {
-        // Make sure we are not accidentally playing
-        // when disconnecting
-        if (this.status === STATUS.IDLE) {
-          this.disconnect();
-        }
-      }, secondsToWaitAfterQueueEmpties * 1000);
+    // Make sure we are not accidentally playing when disconnecting
+    this.scheduleDisconnect(secondsToWaitAfterQueueEmpties, () => this.status === STATUS.IDLE);
+  }
+
+  private scheduleDisconnect(seconds: number, isStillDue: () => boolean): void {
+    if (seconds === 0) {
+      return;
     }
+
+    if (this.disconnectTimer) {
+      clearTimeout(this.disconnectTimer);
+    }
+
+    this.disconnectTimer = setTimeout(() => {
+      if (isStillDue()) {
+        this.disconnect();
+      }
+    }, seconds * 1000);
   }
 
   private buildFfmpegHeaderOptions(headers: Record<string, string>) {
