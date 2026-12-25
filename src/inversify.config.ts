@@ -48,6 +48,7 @@ import License from './commands/license.js';
 import LicenseAdmin from './commands/license-admin.js';
 import AdminServers from './commands/admin-servers.js';
 import Jellyfin from './commands/jellyfin.js';
+import ProfilePicture from './commands/profile-picture.js';
 import ThirdParty from './services/third-party.js';
 import FileCacheProvider from './services/file-cache.js';
 import KeyValueCacheProvider from './services/key-value-cache.js';
@@ -114,6 +115,7 @@ if (config.SPOTIFY_CLIENT_ID !== '' && config.SPOTIFY_CLIENT_SECRET !== '') {
   LicenseAdmin,
   AdminServers,
   Jellyfin,
+  ProfilePicture,
   Panel,
 ].forEach(command => {
   container.bind<Command>(TYPES.Command).to(command).inSingletonScope();
