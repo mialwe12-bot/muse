@@ -67,6 +67,8 @@ GLYPHS = {
     'next': (BLUE, solid('M22 24v80l62-40z') + line('M108 24v80', 14, DIM)),
     'rewind': (BLUE, solid('M62 28v72L12 64z') + solid('M116 28v72L78 73V55z', DIM)),
     'forward': (BLUE, solid('M66 28v72l50-36z') + solid('M12 28v72l38-27V55z', DIM)),
+    'left': (BLUE, disc() + line('M74 40L50 64l24 24', 14)),
+    'right': (BLUE, disc() + line('M54 40l24 24-24 24', 14)),
     'queue': (TEAL, with_badge(solid('M18 16h84v92H18z', DIM) + line('M32 38h56 M32 62h56 M32 86h30', 10),
                                '<path d="M89 84l18 12-18 12z" fill="#fff" stroke="#fff" stroke-width="5" stroke-linejoin="round"/>', 'queue')),
     'shuffle': (BLUE, line('M12 92h16c34 0 38-56 72-56h12 M96 18l18 18-18 18', 13)

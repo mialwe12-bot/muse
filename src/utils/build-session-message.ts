@@ -5,7 +5,7 @@ import type {ListeningSessionEntry, ListeningSessionRecord} from '../services/li
 import {buildQueueEmbed} from './build-embed.js';
 import {jellyfinDisplayUrl, maskSecrets} from './jellyfin.js';
 import {truncate} from './string.js';
-import {splitButtonLabel} from './custom-emojis.js';
+import {buttonEmoji, type ButtonEmoji} from './custom-emojis.js';
 
 export const SESSION_BUTTON_PREFIX = 'muse-session:';
 const MAX_DESCRIPTION_LENGTH = 4096;
@@ -15,13 +15,15 @@ const CONTINUED_HISTORY_TITLE = 'Session-Verlauf (Fortsetzung)';
 
 export const sessionButtonId = (sessionId: string, action: string, page = 0): string => `${SESSION_BUTTON_PREFIX}${sessionId}:${action}:${page}`;
 
-type SessionButton = {type: 2; custom_id: string; label: string; emoji?: {id: string; name: string; animated: boolean}; style: 1 | 2 | 3 | 4; disabled: boolean};
+type SessionButton = {type: 2; custom_id: string; label?: string; emoji: ButtonEmoji; style: 1 | 2 | 3 | 4; disabled: boolean};
 type SessionRow = {type: 1; components: SessionButton[]};
 
-const button = (session: ListeningSessionRecord, action: string, label: string, options: {page?: number; disabled?: boolean; style?: 1 | 2 | 3 | 4} = {}): SessionButton => ({
+/** Buttons zeigen nur ihr Symbol, außer es wird ein `label` angegeben. */
+const button = (session: ListeningSessionRecord, action: string, icon: string, options: {label?: string; page?: number; disabled?: boolean; style?: 1 | 2 | 3 | 4} = {}): SessionButton => ({
   type: 2,
   custom_id: sessionButtonId(session.id, action, options.page),
-  ...splitButtonLabel(label, options.style !== undefined && options.style !== ButtonStyle.Secondary),
+  ...(options.label ? {label: options.label} : {}),
+  emoji: buttonEmoji(icon, options.style !== undefined && options.style !== ButtonStyle.Secondary),
   style: options.style ?? ButtonStyle.Secondary,
   disabled: options.disabled ?? false,
 });
@@ -134,17 +136,17 @@ export const buildSessionMessages = (session: ListeningSessionRecord, player?: P
 
   if (current && player) {
     components.push(row(
-      button(session, 'previous', '⏮ Zurück', {disabled: !player.canGoBack()}),
-      button(session, 'backward', '⏪ 10s', {disabled: current.isLive}),
-      button(session, player.status === STATUS.PAUSED ? 'resume' : 'pause', player.status === STATUS.PAUSED ? '▶ Weiter spielen' : '⏸ Pause', {style: ButtonStyle.Primary}),
-      button(session, 'forward', '⏩ 10s', {disabled: current.isLive}),
-      button(session, 'next', '⏭ Nächster', {disabled: !player.canGoForward(1)}),
+      button(session, 'previous', '⏮️', {disabled: !player.canGoBack()}),
+      button(session, 'backward', '⏪', {disabled: current.isLive}),
+      button(session, player.status === STATUS.PAUSED ? 'resume' : 'pause', player.status === STATUS.PAUSED ? '▶️' : '⏸️', {style: ButtonStyle.Primary}),
+      button(session, 'forward', '⏩', {disabled: current.isLive}),
+      button(session, 'next', '⏭️', {disabled: !player.canGoForward(1)}),
     ));
     components.push(row(
-      button(session, 'queue', '📜 Warteschlange'),
-      button(session, 'shuffle', '🔀 Mischen', {disabled: player.isQueueEmpty()}),
-      button(session, 'loop', player.loopCurrentSong ? '🔂 Wiederholen: an' : '🔂 Wiederholen', {style: player.loopCurrentSong ? ButtonStyle.Success : ButtonStyle.Secondary, disabled: current.isLive}),
-      button(session, 'stop', '⏹ Stop', {style: ButtonStyle.Danger}),
+      button(session, 'queue', '📜', {label: 'Warteschlange'}),
+      button(session, 'shuffle', '🔀', {disabled: player.isQueueEmpty()}),
+      button(session, 'loop', '🔂', {style: player.loopCurrentSong ? ButtonStyle.Success : ButtonStyle.Secondary, disabled: current.isLive}),
+      button(session, 'stop', '⏹️', {style: ButtonStyle.Danger}),
     ));
   }
 
@@ -162,8 +164,8 @@ export const buildSessionMessages = (session: ListeningSessionRecord, player?: P
 export const buildSessionMessage = (session: ListeningSessionRecord, player?: Player, queuePageSize = 10): SessionMessagePayload => buildSessionMessages(session, player, queuePageSize)[0];
 
 const pagination = (session: ListeningSessionRecord, action: string, page: number, pages: number) => row(
-  button(session, action, '◀ Vorherige Seite', {page: page - 1, disabled: page === 0}),
-  button(session, action, 'Nächste Seite ▶', {page: page + 1, disabled: page + 1 >= pages}),
+  button(session, action, '⬅️', {page: page - 1, disabled: page === 0}),
+  button(session, action, '➡️', {page: page + 1, disabled: page + 1 >= pages}),
 );
 
 export const buildHistoryMessages = (session: ListeningSessionRecord): SessionMessagePayload[] => appendHistory([
@@ -183,8 +185,8 @@ export const buildMoreMessage = (session: ListeningSessionRecord, player: Player
   const embed = new EmbedBuilder().setColor(0x365c65).setTitle('Wiedergabe-Steuerung')
     .setDescription('Die Steuerung können alle nutzen, die im Sprachkanal des Bots sind.');
   return message(embed, [row(
-    button(session, 'backward', '10 Sekunden zurück', {disabled: seekDisabled}),
-    button(session, 'forward', '10 Sekunden vor', {disabled: seekDisabled}),
-    button(session, 'shuffle', 'Mischen', {disabled: player.isQueueEmpty()}),
+    button(session, 'backward', '⏪', {disabled: seekDisabled}),
+    button(session, 'forward', '⏩', {disabled: seekDisabled}),
+    button(session, 'shuffle', '🔀', {disabled: player.isQueueEmpty()}),
   )]);
 };

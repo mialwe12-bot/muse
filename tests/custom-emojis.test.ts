@@ -34,7 +34,7 @@ beforeEach(async () => {
 describe('custom emojis', () => {
   it('keeps the normal emojis until the images are uploaded', () => {
     expect(subject.withCustomEmoji('✅ Fertig', 256)).toBe('✅ Fertig');
-    expect(subject.splitButtonLabel('⏭ Nächster', false)).toEqual({label: '⏭ Nächster'});
+    expect(subject.buttonEmoji('⏭️', false)).toEqual({name: '⏭️'});
     expect(subject.customProgressBar(0.5)).toBeNull();
   });
 
@@ -61,8 +61,8 @@ describe('custom emojis', () => {
     expect(embeds.errorEmbed('x').data.title).toMatch(/^<:bm_error_\w{6}:\d+> Fehler$/);
     expect(subject.withCustomEmoji('Song 🎵 Name', 256)).toBe('Song 🎵 Name');
     expect(subject.withCustomEmoji(`🎵 ${'a'.repeat(250)}`, 256)).toBe(`🎵 ${'a'.repeat(250)}`);
-    expect(subject.splitButtonLabel('⏹ Stop', true)).toMatchObject({label: 'Stop', emoji: {name: expect.stringMatching(/^bm_stop_plain_/)}});
-    expect(subject.splitButtonLabel('⏭ Nächster', false)).toMatchObject({label: 'Nächster', emoji: {name: expect.stringMatching(/^bm_next_/)}});
+    expect(subject.buttonEmoji('⏹️', true)).toMatchObject({id: expect.any(String), name: expect.stringMatching(/^bm_stop_plain_/)});
+    expect(subject.buttonEmoji('⏭️', false)).toMatchObject({name: expect.stringMatching(/^bm_next_/)});
     expect(subject.emoji('equalizer', '')).toMatch(/^<a:/);
   });
 
@@ -79,5 +79,21 @@ describe('custom emojis', () => {
     await subject.prepareCustomEmojis(client);
     expect(emojis.delete).not.toHaveBeenCalled();
     expect(subject.emoji('play', '▶️')).toBe('▶️');
+  });
+
+  it('labels only the queue button and gives every button an icon', async () => {
+    const {buildSessionMessage, buildQueueMessage} = await import('../src/utils/build-session-message.js');
+    const song = {title: 'Song', artist: 'Artist', url: 'abcdefghijk', length: 100, offset: 0, source: 0,
+      isLive: false, playlist: null, thumbnailUrl: null, addedInChannelId: '1', requestedBy: '2'};
+    const player = {getCurrent: () => song, getQueue: () => Array.from({length: 30}, () => song), queueSize: () => 30,
+      isQueueEmpty: () => false, canGoBack: () => true, canGoForward: () => true, getPosition: () => 5, getVolume: () => 100,
+      status: 0, loopCurrentSong: true, loopCurrentQueue: false} as never;
+    const session = {id: 'session', entries: []} as never;
+    const buttons = [buildSessionMessage(session, player), buildQueueMessage(session, player, 1)]
+      .flatMap(({components}) => components).flatMap(({components}) => components);
+
+    expect(buttons).toHaveLength(11);
+    expect(buttons.map(({label}) => label).filter(Boolean)).toEqual(['Warteschlange']);
+    expect(buttons.every(({emoji}) => Boolean(emoji.name))).toBe(true);
   });
 });

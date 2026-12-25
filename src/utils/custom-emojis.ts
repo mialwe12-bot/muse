@@ -17,6 +17,7 @@ const PREFIX = 'bm_';
 const STARTUP_WAIT_MS = 10_000;
 
 type CustomEmoji = {id: string; name: string; animated: boolean};
+export type ButtonEmoji = CustomEmoji | {name: string};
 const available = new Map<string, CustomEmoji>();
 
 /** Normales Emoji (ohne Variation Selector) → Name der Bilddatei. */
@@ -25,7 +26,7 @@ const BY_UNICODE: Record<string, string> = {
   '⏳': 'clock', '⌛': 'clock', '⏰': 'clock', '➕': 'plus', '🔑': 'key', '⚙': 'settings',
   '🗑': 'trash', '🧹': 'trash', '⭐': 'star', '🎵': 'music', '📝': 'lyrics', '📜': 'queue', '🏁': 'flag',
   '▶': 'play', '⏸': 'pause', '⏹': 'stop', '⏮': 'previous', '⏭': 'next', '⏪': 'rewind', '⏩': 'forward',
-  '🔀': 'shuffle', '🔁': 'loop', '🔄': 'restart', '🔂': 'loop_one', '🔇': 'mute', '🔉': 'volume_low', '🔊': 'volume_high',
+  '⬅': 'left', '➡': 'right', '🔀': 'shuffle', '🔁': 'loop', '🔄': 'restart', '🔂': 'loop_one', '🔇': 'mute', '🔉': 'volume_low', '🔊': 'volume_high',
 };
 
 const LEADING_EMOJI = /^(\p{Extended_Pictographic})\uFE0F?(?=\s|$)/u;
@@ -51,14 +52,12 @@ export const withCustomEmoji = (text: string, limit: number): string => {
 };
 
 /**
- * Trennt „⏭ Nächster“ in Beschriftung und eigenes Button-Emoji. Auf farbigen
- * Buttons (`plain`) wird das weiße Symbol ohne Hintergrund genommen.
+ * Button-Symbol: das eigene Emoji, sonst das normale. Auf farbigen Buttons
+ * (`plain`) wird die weiße Fassung genommen.
  */
-export const splitButtonLabel = (label: string, plain: boolean): {label: string; emoji?: CustomEmoji} => {
-  const match = LEADING_EMOJI.exec(label);
-  const name = match && BY_UNICODE[match[1]];
-  const custom = name && ((plain ? available.get(`${name}_plain`) : undefined) ?? available.get(name));
-  return custom ? {label: label.slice(match[0].length).trim(), emoji: custom} : {label};
+export const buttonEmoji = (unicode: string, plain: boolean): ButtonEmoji => {
+  const name = BY_UNICODE[unicode.replace(/\uFE0F/g, '')];
+  return (plain ? available.get(`${name}_plain`) : undefined) ?? available.get(name) ?? {name: unicode};
 };
 
 const BAR_CELLS = 10;
