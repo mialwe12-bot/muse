@@ -15,6 +15,7 @@ import Config from './config.js';
 import KeyValueCacheProvider from './key-value-cache.js';
 import {ONE_HOUR_IN_SECONDS} from '../utils/constants.js';
 import formatSongReply from '../utils/format-song-reply.js';
+import {emoji} from '../utils/custom-emojis.js';
 
 const isSameQueueEntry = (capturedId: number | null, currentId: number | null) => (
   capturedId !== null && capturedId === currentId
@@ -167,8 +168,8 @@ export default class AddQueryToQueue {
     const responseContent = (publicationWarning = '') => {
       const suffix = `${didSkipCurrentTrack ? ', aktueller Song übersprungen' : ''}${extraMsg}${publicationWarning}`;
       return newSongs.length === 1
-        ? formatSongReply(title, '👍 **', `** ${addToFrontOfQueue ? 'vorne in die' : 'zur'} Warteschlange hinzugefügt${suffix}`)
-        : formatSongReply(title, '👍 **', `** und ${newSongs.length - 1} weitere Songs zur Warteschlange hinzugefügt${suffix}`);
+        ? formatSongReply(title, `${emoji('success', '👍')} **`, `** ${addToFrontOfQueue ? 'vorne in die' : 'zur'} Warteschlange hinzugefügt${suffix}`)
+        : formatSongReply(title, `${emoji('success', '👍')} **`, `** und ${newSongs.length - 1} weitere Songs zur Warteschlange hinzugefügt${suffix}`);
     };
 
     const receipt = interaction.editReply({content: responseContent(), allowedMentions: {parse: []}});

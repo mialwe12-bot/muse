@@ -5,6 +5,7 @@ import type {ListeningSessionEntry, ListeningSessionRecord} from '../services/li
 import {buildQueueEmbed} from './build-embed.js';
 import {jellyfinDisplayUrl, maskSecrets} from './jellyfin.js';
 import {truncate} from './string.js';
+import {splitButtonLabel} from './custom-emojis.js';
 
 export const SESSION_BUTTON_PREFIX = 'muse-session:';
 const MAX_DESCRIPTION_LENGTH = 4096;
@@ -14,13 +15,13 @@ const CONTINUED_HISTORY_TITLE = 'Session-Verlauf (Fortsetzung)';
 
 export const sessionButtonId = (sessionId: string, action: string, page = 0): string => `${SESSION_BUTTON_PREFIX}${sessionId}:${action}:${page}`;
 
-type SessionButton = {type: 2; custom_id: string; label: string; style: 1 | 2 | 3 | 4; disabled: boolean};
+type SessionButton = {type: 2; custom_id: string; label: string; emoji?: {id: string; name: string; animated: boolean}; style: 1 | 2 | 3 | 4; disabled: boolean};
 type SessionRow = {type: 1; components: SessionButton[]};
 
 const button = (session: ListeningSessionRecord, action: string, label: string, options: {page?: number; disabled?: boolean; style?: 1 | 2 | 3 | 4} = {}): SessionButton => ({
   type: 2,
   custom_id: sessionButtonId(session.id, action, options.page),
-  label,
+  ...splitButtonLabel(label, options.style !== undefined && options.style !== ButtonStyle.Secondary),
   style: options.style ?? ButtonStyle.Secondary,
   disabled: options.disabled ?? false,
 });

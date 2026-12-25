@@ -7,6 +7,7 @@ import Command from './index.js';
 import {COLORS} from '../utils/embeds.js';
 import {getGuildExtras} from '../utils/guild-extras.js';
 import {truncate} from '../utils/string.js';
+import {withCustomEmoji} from '../utils/custom-emojis.js';
 
 /*
  * Liedtexte über LRCLIB (https://lrclib.net, kostenlos, ohne API-Key).
@@ -138,7 +139,7 @@ export default class implements Command {
     const embeds = parts.map((text, index) => {
       const embed = new EmbedBuilder().setColor(COLORS.music).setDescription(text);
       if (index === 0) {
-        embed.setTitle(truncate(`📝 ${track.artistName} – ${track.trackName}`, 256));
+        embed.setTitle(withCustomEmoji(truncate(`📝 ${track.artistName} – ${track.trackName}`, 256), 256));
       }
 
       if (index === parts.length - 1) {

@@ -5,6 +5,7 @@ import {MediaSource, STATUS, type QueuedSong} from '../services/player-types.js'
 import getProgressBar from './get-progress-bar.js';
 import {prettyTime} from './time.js';
 import {truncate} from './string.js';
+import {customProgressBar, emoji} from './custom-emojis.js';
 import {jellyfinDisplayUrl, maskSecrets} from './jellyfin.js';
 
 /** Kein API-Key im Chat: Jellyfin-Detailseite oder Link ohne Schlüssel. */
@@ -68,16 +69,18 @@ const getPlayerUI = (player: Player) => {
   }
 
   const position = player.getPosition();
-  const button = player.status === STATUS.PLAYING ? '⏹️' : '▶️';
+  const button = player.status === STATUS.PLAYING ? emoji('equalizer', '⏹️') : emoji('pause', '▶️');
   // Ninety-one narrow rail positions fit in about the same visual width as the
   // original ten-glyph bar, while allowing five-second motion on most songs.
-  const progressBar = getProgressBar(91, position / song.length);
+  const progressBar = customProgressBar(song.isLive ? 1 : position / song.length) ?? getProgressBar(91, position / song.length);
   const elapsedTime = song.isLive ? 'live' : `${prettyTime(position)}/${prettyTime(song.length)}`;
-  const loop = player.loopCurrentSong ? '🔂' : player.loopCurrentQueue ? '🔁' : '';
+  const loop = player.loopCurrentSong ? emoji('loop_one', '🔂') : player.loopCurrentQueue ? emoji('loop', '🔁') : '';
   const vol: string = typeof player.getVolume() === 'number' ? `${player.getVolume()!}%` : '';
   // Keep the slider outside inline code so Discord renders its emoji and rail
   // graphically, matching the original Muse playback UI.
-  return `${button} ${progressBar} \`[${elapsedTime}]\`🔉 ${vol} ${loop}`;
+  const volume = player.getVolume();
+  const speaker = emoji(volume === 0 ? 'mute' : volume < 50 ? 'volume_low' : 'volume_high', '🔉');
+  return `${button} ${progressBar} \`[${elapsedTime}]\`${speaker} ${vol} ${loop}`;
 };
 
 export const buildPlayingMessageEmbed = (player: Player): EmbedBuilder => {

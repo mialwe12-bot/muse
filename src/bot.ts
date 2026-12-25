@@ -23,6 +23,7 @@ import {SESSION_BUTTON_PREFIX} from './utils/build-session-message.js';
 import {errorEmbed, notice} from './utils/embeds.js';
 import {CONTROL_COMMANDS, SKIP_COMMANDS, decideControl} from './utils/dj.js';
 import QueuePersistence from './services/queue-persistence.js';
+import {prepareCustomEmojis} from './utils/custom-emojis.js';
 import {setAutoplayClient} from './services/autoplay.js';
 import {startPanel} from './panel/server.js';
 import PlayerManager from './managers/player.js';
@@ -223,6 +224,8 @@ export default class {
 
     this.client.once('ready', async () => {
       debug(generateDependencyReport());
+      // Vor den Player-Karten, damit sie gleich die eigenen Emojis zeigen.
+      await prepareCustomEmojis(this.client);
 
       try {
         await container.get<SessionPlayer>(TYPES.Services.SessionPlayer).recover(this.client);

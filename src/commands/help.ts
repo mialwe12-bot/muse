@@ -1,6 +1,7 @@
 import {ChatInputCommandInteraction, EmbedBuilder} from 'discord.js';
 import {isOwner} from '../utils/access.js';
 import {truncate} from '../utils/string.js';
+import {withCustomEmoji} from '../utils/custom-emojis.js';
 import {injectable} from 'inversify';
 import Command from './index.js';
 import {SlashCommandBuilder} from '@discordjs/builders';
@@ -47,7 +48,7 @@ export default class implements Command {
 
     await interaction.reply({
       embeds: [
-        new EmbedBuilder().setTitle('🎵 ByteMusic – Befehle').setColor('Blurple').setDescription(truncate(commandList, 4096)),
+        new EmbedBuilder().setTitle(withCustomEmoji('🎵 ByteMusic – Befehle', 256)).setColor('Blurple').setDescription(truncate(commandList, 4096)),
         new EmbedBuilder().setTitle('Tipps').setColor('Blurple').setDescription(usage),
       ],
       ephemeral: true,

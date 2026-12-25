@@ -1,5 +1,6 @@
 import {EmbedBuilder} from 'discord.js';
 import {truncate} from './string.js';
+import {withCustomEmoji} from './custom-emojis.js';
 
 /*
  * Einheitliche Embeds für alle Bot-Antworten: Farbe nach Art der Meldung,
@@ -20,9 +21,9 @@ const FOOTER = 'ByteMusic';
 
 /** Embed mit Titel (kein Markdown) und optionaler Beschreibung (mit Markdown). */
 export const notice = (tone: Tone, title: string, description?: string): EmbedBuilder => {
-  const embed = new EmbedBuilder().setColor(COLORS[tone]).setTitle(truncate(title, 256));
+  const embed = new EmbedBuilder().setColor(COLORS[tone]).setTitle(withCustomEmoji(truncate(title, 256), 256));
   if (description) {
-    embed.setDescription(truncate(description, 4096));
+    embed.setDescription(withCustomEmoji(truncate(description, 4096), 4096));
   }
 
   return embed;
@@ -30,9 +31,9 @@ export const notice = (tone: Tone, title: string, description?: string): EmbedBu
 
 /** Embed nur mit Beschreibung, für Texte mit Markdown, Links oder Erwähnungen. */
 export const textEmbed = (tone: Tone, description: string, title?: string): EmbedBuilder => {
-  const embed = new EmbedBuilder().setColor(COLORS[tone]).setDescription(truncate(description, 4096));
+  const embed = new EmbedBuilder().setColor(COLORS[tone]).setDescription(withCustomEmoji(truncate(description, 4096), 4096));
   if (title) {
-    embed.setTitle(truncate(title, 256));
+    embed.setTitle(withCustomEmoji(truncate(title, 256), 256));
   }
 
   return embed;
