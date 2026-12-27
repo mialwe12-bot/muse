@@ -25,6 +25,8 @@ import {CONTROL_COMMANDS, SKIP_COMMANDS, decideControl} from './utils/dj.js';
 import QueuePersistence from './services/queue-persistence.js';
 import {prepareCustomEmojis} from './utils/custom-emojis.js';
 import {setAutoplayClient} from './services/autoplay.js';
+import {startRadioSupervisor} from './services/radio-supervisor.js';
+import {radioModeDenial} from './utils/radio-mode.js';
 import {startPanel} from './panel/server.js';
 import PlayerManager from './managers/player.js';
 import {GuildMember} from 'discord.js';
@@ -138,6 +140,16 @@ export default class {
           if (!interaction.guild) {
             await interaction.reply({embeds: [errorEmbed('den Bot kannst du nicht in Direktnachrichten benutzen')]});
             return;
+          }
+
+          // Nur-Radio-Modus: abspielen und steuern darf nur der Bot-Besitzer.
+          if (interaction.commandName === 'play' || CONTROL_COMMANDS.has(interaction.commandName)
+            || (interaction.commandName === 'favorites' && interaction.options.getSubcommand() === 'use')) {
+            const denial = await radioModeDenial(interaction.user.id, interaction.guild.id);
+            if (denial) {
+              await interaction.reply({embeds: [notice('info', '📻 Nur Radio', denial.charAt(0).toUpperCase() + denial.slice(1))], ephemeral: true});
+              return;
+            }
           }
 
           const requiresVC = command.requiresVC instanceof Function ? command.requiresVC(interaction) : command.requiresVC;
@@ -290,6 +302,8 @@ export default class {
         setTimeout(() => {
           persistence.restore(this.client).catch((error: unknown) => {
             console.error(`Wiederherstellen der Warteschlangen fehlgeschlagen: ${sanitizeErrorForLog(error)}`);
+          }).finally(() => {
+            startRadioSupervisor(this.client, container.get<PlayerManager>(TYPES.Managers.Player));
           });
         }, 1000);
       } catch (error: unknown) {

@@ -47,6 +47,7 @@ import Blacklist from './commands/blacklist.js';
 import License from './commands/license.js';
 import LicenseAdmin from './commands/license-admin.js';
 import AdminServers from './commands/admin-servers.js';
+import RadioMode from './commands/radio-mode.js';
 import Jellyfin from './commands/jellyfin.js';
 import ProfilePicture from './commands/profile-picture.js';
 import ThirdParty from './services/third-party.js';
@@ -114,6 +115,7 @@ if (config.SPOTIFY_CLIENT_ID !== '' && config.SPOTIFY_CLIENT_SECRET !== '') {
   License,
   LicenseAdmin,
   AdminServers,
+  RadioMode,
   Jellyfin,
   ProfilePicture,
   Panel,

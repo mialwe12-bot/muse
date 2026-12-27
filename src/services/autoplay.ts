@@ -5,6 +5,7 @@ import type Player from './player.js';
 import {MediaSource, STATUS, type QueuedSong, type SongMetadata} from './player-types.js';
 import {getExecutable, isDeferredSearch, resolveDeferredSearch, DEFERRED_SEARCH_PREFIX} from '../utils/yt-dlp.js';
 import {getGuildExtras} from '../utils/guild-extras.js';
+import {getRadioMode, getRadioSeed} from '../utils/radio-mode.js';
 import {getSizeWithoutBots} from '../utils/channels.js';
 import debug from '../utils/debug.js';
 
@@ -195,8 +196,10 @@ export const isInRadioChannel = async (player: Player): Promise<boolean> => {
 };
 
 let botUserId: string | undefined;
+let radioGuilds: Client['guilds'] | undefined;
 export const setAutoplayClient = (client: Client) => {
   botUserId = client.user?.id;
+  radioGuilds = client.guilds;
 };
 
 /**
@@ -205,7 +208,23 @@ export const setAutoplayClient = (client: Client) => {
  */
 export const queueEndHandler = async (player: Player, prepared?: QueuedSong | null): Promise<QueuedSong | null> => {
   const extras = await getGuildExtras(player.guildId);
-  const radio = Boolean(extras.radioChannelId && extras.radioChannelId === player.getVoiceChannelId());
+  let radio = Boolean(extras.radioChannelId && extras.radioChannelId === player.getVoiceChannelId());
+  const {enabled: radioOnly} = await getRadioMode();
+  if (radioOnly && !radio) {
+    // Die Songs des Besitzers sind durch: zurück in den Radio-Kanal. Beim
+    // Vorbereiten läuft der letzte Song noch, dann nur den nächsten suchen.
+    const channel = extras.radioChannelId ? radioGuilds?.cache.get(player.guildId)?.channels.cache.get(extras.radioChannelId) : undefined;
+    if (channel?.type !== ChannelType.GuildVoice || !channel.joinable) {
+      return null;
+    }
+
+    if (player.status === STATUS.IDLE) {
+      await player.moveTo(channel);
+    }
+
+    radio = true;
+  }
+
   if (!extras.autoplay && !radio) {
     return null;
   }
@@ -214,7 +233,7 @@ export const queueEndHandler = async (player: Player, prepared?: QueuedSong | nu
     return prepared;
   }
 
-  const song = await findAutoplaySong(player, radio ? extras.radioSeed : undefined);
+  const song = await findAutoplaySong(player, radio ? await getRadioSeed(player.guildId) : undefined);
   if (!song) {
     return null;
   }
@@ -232,7 +251,7 @@ export const queueEndHandler = async (player: Player, prepared?: QueuedSong | nu
  * weiterspielen. Gibt false zurück, wenn kein Radio eingerichtet ist.
  */
 export const switchToRadio = async (player: Player, guild: Guild): Promise<boolean> => {
-  const {radioChannelId, radioSeed} = await getGuildExtras(guild.id);
+  const {radioChannelId} = await getGuildExtras(guild.id);
   if (!radioChannelId) {
     return false;
   }
@@ -252,7 +271,13 @@ export const switchToRadio = async (player: Player, guild: Guild): Promise<boole
     await player.connect(channel);
   }
 
-  await startRadioPlayback(player, channel, radioSeed);
+  if ((await getRadioMode()).enabled) {
+    // Eine vergessene Schleife würde das Radio sonst für immer aufhalten.
+    player.loopCurrentSong = false;
+    player.loopCurrentQueue = false;
+  }
+
+  await startRadioPlayback(player, channel, await getRadioSeed(guild.id));
   return true;
 };
 
@@ -285,5 +310,8 @@ export const startRadioPlayback = async (player: Player, channel: VoiceChannel, 
   });
   await player.play();
 };
+
+/** Hat der Bot diesen Song selbst ausgesucht (Autoplay/Radio)? */
+export const isAutoplaySong = (song: QueuedSong | null): boolean => song !== null && botUserId !== undefined && song.requestedBy === botUserId;
 
 export const humansIn = (channel: VoiceChannel) => getSizeWithoutBots(channel);

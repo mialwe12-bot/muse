@@ -3,6 +3,7 @@ import type Player from '../services/player.js';
 import {getGuildExtras} from './guild-extras.js';
 import {getSizeWithoutBots} from './channels.js';
 import {isOwner} from './access.js';
+import {radioModeDenial} from './radio-mode.js';
 
 /*
  * DJ-Rolle und Abstimmung zum Überspringen (per /config einstellbar).
@@ -36,6 +37,11 @@ const botChannelOf = (guild: Guild, player: Player) => {
 };
 
 export const decideControl = async (guild: Guild, member: GuildMember, player: Player, kind: 'skip' | 'control'): Promise<ControlDecision> => {
+  const denial = await radioModeDenial(member.id, guild.id);
+  if (denial) {
+    return {ok: false, message: denial};
+  }
+
   const extras = await getGuildExtras(guild.id);
   if (!extras.djRoleId && !(kind === 'skip' && extras.voteSkip)) {
     return {ok: true};
