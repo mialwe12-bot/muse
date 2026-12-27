@@ -5,7 +5,7 @@ import type Player from './player.js';
 import {MediaSource, STATUS, type QueuedSong, type SongMetadata} from './player-types.js';
 import {getExecutable, isDeferredSearch, resolveDeferredSearch, DEFERRED_SEARCH_PREFIX} from '../utils/yt-dlp.js';
 import {getGuildExtras} from '../utils/guild-extras.js';
-import {getRadioMode, getRadioSeed} from '../utils/radio-mode.js';
+import {getRadioSeed, isRadioOnly} from '../utils/radio-mode.js';
 import {getSizeWithoutBots} from '../utils/channels.js';
 import debug from '../utils/debug.js';
 
@@ -209,8 +209,7 @@ export const setAutoplayClient = (client: Client) => {
 export const queueEndHandler = async (player: Player, prepared?: QueuedSong | null): Promise<QueuedSong | null> => {
   const extras = await getGuildExtras(player.guildId);
   let radio = Boolean(extras.radioChannelId && extras.radioChannelId === player.getVoiceChannelId());
-  const {enabled: radioOnly} = await getRadioMode();
-  if (radioOnly && !radio) {
+  if (!radio && await isRadioOnly(player.guildId)) {
     // Die Songs des Besitzers sind durch: zurück in den Radio-Kanal. Beim
     // Vorbereiten läuft der letzte Song noch, dann nur den nächsten suchen.
     const channel = extras.radioChannelId ? radioGuilds?.cache.get(player.guildId)?.channels.cache.get(extras.radioChannelId) : undefined;
@@ -271,7 +270,7 @@ export const switchToRadio = async (player: Player, guild: Guild): Promise<boole
     await player.connect(channel);
   }
 
-  if ((await getRadioMode()).enabled) {
+  if (await isRadioOnly(guild.id)) {
     // Eine vergessene Schleife würde das Radio sonst für immer aufhalten.
     player.loopCurrentSong = false;
     player.loopCurrentQueue = false;

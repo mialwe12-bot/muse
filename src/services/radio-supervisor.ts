@@ -5,12 +5,12 @@ import {getOwnerId} from '../utils/access.js';
 import {getSizeWithoutBots} from '../utils/channels.js';
 import {getGuildExtras} from '../utils/guild-extras.js';
 import {getGuildState} from '../utils/licenses.js';
-import {getRadioMode, getRadioSeed, hasOwnerSong} from '../utils/radio-mode.js';
+import {getRadioSeed, hasOwnerSong, isRadioOnly} from '../utils/radio-mode.js';
 import {startRadioPlayback, switchToRadio} from './autoplay.js';
 import {STATUS} from './player-types.js';
 
 /*
- * Hält im Nur-Radio-Modus auf jedem Server mit Radio-Kanal das Radio am Laufen:
+ * Hält auf Servern mit Nur-Radio-Modus das Radio am Laufen:
  * beitreten, nach Abbrüchen neu starten, nach Songs des Besitzers zurückkehren.
  */
 
@@ -21,17 +21,18 @@ const busy = new Set<string>();
 const retryAt = new Map<string, number>();
 
 const ensureRadio = async (guild: Guild, playerManager: PlayerManager): Promise<void> => {
-  const state = await getGuildState(guild);
-  const {radioChannelId} = await getGuildExtras(guild.id);
-  const seed = await getRadioSeed(guild.id);
-  if ((state.kind !== 'owner' && state.kind !== 'licensed') || !(await getRadioMode()).enabled) {
+  if (!await isRadioOnly(guild.id)) {
     return;
   }
 
-  const player = radioChannelId ? playerManager.get(guild.id) : playerManager.getExisting(guild.id);
-  if (!player) {
+  const state = await getGuildState(guild);
+  const {radioChannelId} = await getGuildExtras(guild.id);
+  const seed = await getRadioSeed(guild.id);
+  if (state.kind !== 'owner' && state.kind !== 'licensed') {
     return;
   }
+
+  const player = playerManager.get(guild.id);
 
   const channelId = player.getVoiceChannelId();
   if (channelId && player.voiceConnection?.state.status !== VoiceConnectionStatus.Ready) {
@@ -43,15 +44,6 @@ const ensureRadio = async (guild: Guild, playerManager: PlayerManager): Promise<
   const channel = channelId ? guild.channels.cache.get(channelId) : undefined;
   const voiceChannel = channel?.type === ChannelType.GuildVoice ? channel : undefined;
   if (ownerSession && voiceChannel && getSizeWithoutBots(voiceChannel) > 0) {
-    return;
-  }
-
-  if (!radioChannelId) {
-    // Ohne Radio-Kanal endet hier nur die normale Wiedergabe.
-    if (channelId && player.getCurrent() && !ownerSession) {
-      player.stop();
-    }
-
     return;
   }
 
@@ -79,7 +71,12 @@ const ensureRadio = async (guild: Guild, playerManager: PlayerManager): Promise<
   }
 };
 
-const check = async (guild: Guild, playerManager: PlayerManager): Promise<void> => {
+/** Einen Server prüfen. `force` ignoriert die Wartezeit nach Fehlern (beim Einschalten). */
+export const checkRadio = async (guild: Guild, playerManager: PlayerManager, force = false): Promise<void> => {
+  if (force) {
+    retryAt.delete(guild.id);
+  }
+
   if (busy.has(guild.id) || (retryAt.get(guild.id) ?? 0) > Date.now()) {
     return;
   }
@@ -101,22 +98,9 @@ const check = async (guild: Guild, playerManager: PlayerManager): Promise<void> 
   }
 };
 
-/** Alle Server prüfen. `force` ignoriert die Wartezeit nach Fehlern (beim Einschalten). */
-export const checkRadios = async (client: Client, playerManager: PlayerManager, force = false): Promise<void> => {
-  if (!(await getRadioMode()).enabled) {
-    return;
-  }
-
-  if (force) {
-    retryAt.clear();
-  }
-
-  await Promise.all(client.guilds.cache.map(async guild => check(guild, playerManager)));
-};
-
 export const startRadioSupervisor = (client: Client, playerManager: PlayerManager): void => {
   const run = () => {
-    checkRadios(client, playerManager).catch((error: unknown) => {
+    Promise.all(client.guilds.cache.map(async guild => checkRadio(guild, playerManager))).catch((error: unknown) => {
       console.error(`Radio-Prüfung fehlgeschlagen: ${String((error as Error).message ?? error)}`);
     });
   };

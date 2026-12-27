@@ -16,6 +16,8 @@ export type GuildExtras = {
   radioChannelId?: string;
   /** Suchbegriff oder Link als Startpunkt, falls noch nichts gespielt wurde. */
   radioSeed?: string;
+  /** Nur-Radio-Modus: /play und Steuerung nur noch für den Bot-Besitzer (/radio-mode). */
+  radioOnly?: boolean;
   /** Wenn gesetzt, dürfen nur diese Rolle (und Admins) die Wiedergabe steuern. */
   djRoleId?: string;
   /** Wer kein DJ ist, kann per Abstimmung überspringen. */

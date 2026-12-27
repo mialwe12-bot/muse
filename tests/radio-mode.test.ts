@@ -3,31 +3,15 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   extras: {} as Record<string, unknown>,
-  files: new Map<string, string>(),
   execa: vi.fn(),
+  update: vi.fn(),
   guildState: {kind: 'owner'},
 }));
 
-vi.mock('node:fs/promises', () => ({default: {
-  mkdir: vi.fn(async () => undefined),
-  async readFile(file: string) {
-    if (!mocks.files.has(file)) {
-      throw Object.assign(new Error('missing'), {code: 'ENOENT'});
-    }
-
-    return mocks.files.get(file);
-  },
-  async writeFile(file: string, data: string) {
-    mocks.files.set(file, data);
-  },
-  async rename(from: string, to: string) {
-    mocks.files.set(to, mocks.files.get(from)!);
-  },
-}}));
 vi.mock('execa', () => ({execa: mocks.execa}));
-vi.mock('../src/services/config.js', () => ({DATA_DIR: '/unused'}));
 vi.mock('../src/utils/access.js', () => ({getOwnerId: () => 'owner', isOwner: (id: string) => id === 'owner'}));
-vi.mock('../src/utils/guild-extras.js', () => ({getGuildExtras: async () => mocks.extras}));
+vi.mock('../src/utils/guild-extras.js', () => ({getGuildExtras: async () => mocks.extras, updateGuildExtras: mocks.update}));
+vi.mock('../src/managers/player.js', () => ({default: class {}}));
 vi.mock('../src/utils/licenses.js', () => ({getGuildState: async () => mocks.guildState}));
 vi.mock('../src/utils/yt-dlp.js', () => ({
   DEFERRED_SEARCH_PREFIX: 'ytsearch1:',
@@ -36,10 +20,12 @@ vi.mock('../src/utils/yt-dlp.js', () => ({
   resolveDeferredSearch: async () => 'seedseed123',
 }));
 
+import 'reflect-metadata';
+import RadioModeCommand from '../src/commands/radio-mode.js';
 import {queueEndHandler, setAutoplayClient} from '../src/services/autoplay.js';
-import {checkRadios} from '../src/services/radio-supervisor.js';
+import {checkRadio} from '../src/services/radio-supervisor.js';
 import {STATUS} from '../src/services/player-types.js';
-import {radioModeDenial, setRadioMode} from '../src/utils/radio-mode.js';
+import {radioModeDenial} from '../src/utils/radio-mode.js';
 
 const song = (requestedBy: string) => ({title: 't', artist: 'a', url: 'abcdefghijk', source: 0, requestedBy, addedInChannelId: 'text'});
 const makeChannel = (id: string, members: string[]) => {
@@ -86,22 +72,21 @@ const setup = ({at, current, queue = [], status = STATUS.PLAYING, listeners = {}
     }),
   };
   const manager = {get: () => player, getExisting: () => player} as any;
-  return {player, run: async () => checkRadios(client, manager, true)};
+  return {player, run: async () => checkRadio(guild as any, manager, true)};
 };
 
 describe('Nur-Radio-Modus', () => {
   beforeEach(async () => {
-    mocks.extras = {autoplay: false, radioChannelId: 'radio'};
+    mocks.extras = {autoplay: false, radioOnly: true, radioChannelId: 'radio'};
     mocks.guildState = {kind: 'owner'};
     mocks.execa.mockResolvedValue({stdout: JSON.stringify({id: 'seedseed123', title: 'Hit', duration: 200,
       entries: [{id: 'nextnext123', title: 'Mix', duration: 200}]})});
-    await setRadioMode({enabled: true});
   });
 
   it('sperrt alle außer dem Besitzer, und nur wenn er an ist', async () => {
     expect(await radioModeDenial('someone', 'guild')).toContain('<#radio>');
     expect(await radioModeDenial('owner', 'guild')).toBeUndefined();
-    await setRadioMode({enabled: false});
+    mocks.extras.radioOnly = undefined;
     expect(await radioModeDenial('someone', 'guild')).toBeUndefined();
   });
 
@@ -118,7 +103,7 @@ describe('Nur-Radio-Modus', () => {
     mocks.guildState = {kind: 'grace'};
     await run();
     mocks.guildState = {kind: 'owner'};
-    await setRadioMode({enabled: false});
+    mocks.extras.radioOnly = undefined;
     await run();
     expect(player.connect).not.toHaveBeenCalled();
   });
@@ -138,11 +123,9 @@ describe('Nur-Radio-Modus', () => {
     expect(player.loopCurrentSong).toBe(false);
   });
 
-  it('stoppt fremde Wiedergaben auf Servern ohne Radio-Kanal', async () => {
-    mocks.extras = {autoplay: true};
-    const {player, run} = setup({at: 'other', current: 'someone', listeners: {other: ['someone']}});
-    await run();
-    expect(player.stop).toHaveBeenCalled();
+  it('gilt nicht ohne Radio-Kanal', async () => {
+    mocks.extras = {autoplay: true, radioOnly: true};
+    expect(await radioModeDenial('someone', 'guild')).toBeUndefined();
   });
 
   it('setzt ein pausiertes Radio fort, außer der Besitzer ist da', async () => {
@@ -164,9 +147,25 @@ describe('Nur-Radio-Modus', () => {
   });
 
   it('ändert ohne den Modus nichts am Ende der Warteschlange', async () => {
-    await setRadioMode({enabled: false});
+    mocks.extras.radioOnly = undefined;
     const {player} = setup({at: 'other', status: STATUS.IDLE});
     expect(await queueEndHandler(player as any)).toBeNull();
     expect(player.moveTo).not.toHaveBeenCalled();
+  });
+
+  it('/radio-mode: nur Administratoren und der Besitzer', async () => {
+    const {player} = setup({});
+    const command = new RadioModeCommand({get: () => player} as any);
+    const run = async (id: string, admin: boolean) => {
+      const reply = vi.fn();
+      await command.execute({user: {id}, guild: {id: 'guild'}, memberPermissions: {has: () => admin}, options: {getSubcommand: () => 'off'}, reply} as any);
+      return reply;
+    };
+
+    await expect(run('someone', false)).rejects.toThrow('nur Administratoren');
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(await run('someone', true)).toHaveBeenCalled();
+    expect(await run('owner', false)).toHaveBeenCalled();
+    expect(mocks.update).toHaveBeenCalledWith('guild', {radioOnly: undefined});
   });
 });

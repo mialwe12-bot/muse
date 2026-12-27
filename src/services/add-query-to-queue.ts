@@ -16,7 +16,7 @@ import KeyValueCacheProvider from './key-value-cache.js';
 import {ONE_HOUR_IN_SECONDS} from '../utils/constants.js';
 import formatSongReply from '../utils/format-song-reply.js';
 import {emoji} from '../utils/custom-emojis.js';
-import {getRadioMode} from '../utils/radio-mode.js';
+import {isRadioOnly} from '../utils/radio-mode.js';
 import {isAutoplaySong} from './autoplay.js';
 
 const isSameQueueEntry = (capturedId: number | null, currentId: number | null) => (
@@ -153,7 +153,7 @@ export default class AddQueryToQueue {
 
     let didSkipCurrentTrack = false;
     // Im Nur-Radio-Modus soll der gewünschte Song nicht hinter dem Radio-Song warten.
-    const interruptsRadio = isAutoplaySong(player.getCurrent()) && (await getRadioMode()).enabled;
+    const interruptsRadio = isAutoplaySong(player.getCurrent()) && await isRadioOnly(guildId);
     if ((skipCurrentTrack || interruptsRadio) && isSameQueueEntry(currentQueueEntryId, player.getCurrentQueueEntryId())) {
       try {
         await player.forward(1);

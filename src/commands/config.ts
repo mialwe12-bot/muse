@@ -5,6 +5,7 @@ import {prisma} from '../utils/db.js';
 import Command from './index.js';
 import {getGuildSettings} from '../utils/get-guild-settings.js';
 import {notice} from '../utils/embeds.js';
+import {isRadioOnly} from '../utils/radio-mode.js';
 import {getGuildExtras, updateGuildExtras} from '../utils/guild-extras.js';
 
 @injectable()
@@ -283,6 +284,10 @@ export default class implements Command {
         const channel = interaction.options.getChannel('channel');
         const seed = interaction.options.getString('seed')?.trim();
         if (!channel) {
+          if (await isRadioOnly(interaction.guild!.id)) {
+            throw new Error('der Nur-Radio-Modus ist an, ein Administrator muss ihn zuerst mit `/radio-mode off` ausschalten');
+          }
+
           await updateGuildExtras(interaction.guild!.id, {radioChannelId: undefined, radioSeed: undefined});
           await interaction.reply({embeds: [notice('success', '⚙️ Einstellung gespeichert', '**Radio** ist aus.')]});
           break;
