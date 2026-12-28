@@ -1,4 +1,5 @@
 import {VoiceChannel} from 'discord.js';
+import {createReadStream as createFileReadStream} from 'node:fs';
 import {Readable} from 'stream';
 import {setTimeout as sleep} from 'timers/promises';
 import hasha from 'hasha';
@@ -60,6 +61,7 @@ const VOICE_CONNECTION_STALL_TIMEOUT_MS = 20_000;
 const MEDIA_EXTRACTION_RETRY_DELAY_MS = 3_000;
 /** So viele Songs dürfen beim automatischen Weiterspielen nacheinander scheitern. */
 const MAX_AUTO_ADVANCE_FAILURES = 3;
+const ANNOUNCEMENT_TIMEOUT_MS = 15_000;
 
 const sanitizeFfmpegError = (error: unknown) => {
   const detail = error instanceof Error ? error.message : String(error);
@@ -165,6 +167,10 @@ export default class {
   private voiceStallTimer?: NodeJS.Timeout;
   private isAutoAdvancing = false;
   private autoAdvanceFailures = 0;
+  /** Geplanter Neustart: „requested“ = nach diesem Song anhalten, „held“ = angehalten. */
+  private restartHold?: 'requested' | 'held';
+  private resumeAfterRestart = false;
+  private nextForRestart: Promise<void> = Promise.resolve();
   private prefetchedMedia?: {song: QueuedSong; fetchedAt: number; mediaSource: Promise<YtDlpMediaSource | null>};
   /** Autoplay-Vorschlag, der nach `after` laufen soll. Steht bewusst nicht in der Warteschlange. */
   private preparedAutoplay?: {after: QueuedSong; song: Promise<QueuedSong | null>};
@@ -393,7 +399,76 @@ export default class {
     this.requestPlayingMessageUpdate();
   }
 
+  get isHeldForRestart(): boolean {
+    return this.restartHold === 'held';
+  }
+
+  /** Lief beim Anhalten Musik, soll sie nach dem Neustart auch ohne /resume weitergehen. */
+  get resumesAfterRestart(): boolean {
+    return this.resumeAfterRestart;
+  }
+
+  hasListeners(): boolean {
+    return Boolean(this.voiceConnection && this.currentChannel && getSizeWithoutBots(this.currentChannel) > 0);
+  }
+
+  /** Vor einem Neustart: den laufenden Song noch zu Ende spielen, aber keinen weiteren. */
+  requestRestartHold(): void {
+    this.restartHold ??= 'requested';
+    this.resumeAfterRestart = true;
+  }
+
+  /**
+   * Hält sofort an, falls das nicht schon nach dem Song passiert ist; die
+   * Position bleibt. Das Promise endet, wenn der nächste Song feststeht.
+   */
+  async holdForRestart(): Promise<void> {
+    if (this.restartHold !== 'held') {
+      this.restartHold = 'held';
+      if (this.status === STATUS.PLAYING) {
+        this.playbackAttempts.invalidate();
+        this.stopTrackingPosition();
+        this.status = STATUS.PAUSED;
+        this.stopAudioPlayer(true);
+        this.requestPlayingMessageUpdate();
+      }
+    }
+
+    return this.nextForRestart;
+  }
+
+  /** Spielt eine kurze Ansage aus einer Ogg/Opus-Datei statt der Musik. */
+  async playAnnouncement(file: string): Promise<void> {
+    const {voiceConnection} = this;
+    if (!voiceConnection || voiceConnection.state.status !== VoiceConnectionStatus.Ready) {
+      return;
+    }
+
+    const announcer = createAudioPlayer();
+    let failure: Error | undefined;
+    announcer.on('error', error => {
+      failure = error;
+    });
+    const resource = createAudioResource(createFileReadStream(file), {inputType: StreamType.OggOpus, inlineVolume: true});
+    resource.volume?.setVolume(this.getVolume() / 100);
+    voiceConnection.subscribe(announcer);
+    announcer.play(resource);
+    try {
+      await entersState(announcer, AudioPlayerStatus.Idle, ANNOUNCEMENT_TIMEOUT_MS);
+    } finally {
+      announcer.stop(true);
+    }
+
+    if (failure) {
+      throw failure;
+    }
+  }
+
   async play(allowAgeRestrictedFallback = true): Promise<void> {
+    if (this.isHeldForRestart) {
+      return;
+    }
+
     const attempt = this.playbackAttempts.begin();
     await this.playWithAttempt(attempt, allowAgeRestrictedFallback);
   }
@@ -1674,6 +1749,10 @@ export default class {
   private async advanceAfterIdle(newState: AudioPlayerState): Promise<void> {
     if (newState.status === AudioPlayerStatus.Idle && this.status === STATUS.PLAYING) {
       this.listeningSession?.endTrack('completed');
+      if (this.restartHold) {
+        this.holdAfterSong();
+        return;
+      }
     }
 
     // Automatically advance queued song at end
@@ -1713,6 +1792,44 @@ export default class {
           embeds: [buildPlayingMessageEmbed(this)],
         });
       }
+    }
+  }
+
+  /** Song ist vor einem Neustart zu Ende: zum nächsten wechseln, ohne ihn zu starten. */
+  private holdAfterSong(): void {
+    this.playbackAttempts.invalidate();
+    this.stopTrackingPosition();
+    this.stopAudioPlayer(true);
+    this.restartHold = 'held';
+    this.status = STATUS.PAUSED;
+    this.positionInSeconds = 0;
+
+    const finished = this.getCurrent();
+    if (finished && !this.loopCurrentSong) {
+      if (this.loopCurrentQueue) {
+        this.add(finished);
+      }
+
+      this.manualForward(1);
+      if (!this.getCurrent()) {
+        this.nextForRestart = this.addAutoplaySongForRestart(finished);
+      }
+    }
+
+    this.requestPlayingMessageUpdate();
+  }
+
+  private async addAutoplaySongForRestart(finished: QueuedSong): Promise<void> {
+    const prepared = this.preparedAutoplay;
+    this.preparedAutoplay = undefined;
+    try {
+      const suggestion = prepared?.after === finished ? await prepared.song : null;
+      const next = await this.queueEndHandler?.(this, suggestion);
+      if (next && this.voiceConnection && !this.getCurrent()) {
+        this.add(next);
+      }
+    } catch (error: unknown) {
+      console.warn(`Autoplay failed for guild ${this.guildId}: ${sanitizeFfmpegError(error)}`);
     }
   }
 

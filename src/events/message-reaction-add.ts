@@ -10,6 +10,7 @@ import {STATUS} from '../services/player.js';
 import {TYPES} from '../types.js';
 import canUsePlaybackCommand from '../utils/can-use-playback-command.js';
 import {MUSIC_CONTROLS, MUSIC_CONTROL_SEEK_SECONDS} from '../utils/constants.js';
+import {isRestarting} from '../utils/restart-state.js';
 
 type MusicControl = keyof typeof MUSIC_CONTROLS;
 
@@ -58,6 +59,11 @@ export default async (
 
   const control = controls.get(normalizeEmoji(reaction.emoji.name ?? ''));
   if (!control) {
+    return;
+  }
+
+  // Vor einem Neustart laufen die Songs nur noch zu Ende.
+  if (isRestarting()) {
     return;
   }
 

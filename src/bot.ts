@@ -23,6 +23,8 @@ import {SESSION_BUTTON_PREFIX} from './utils/build-session-message.js';
 import {errorEmbed, notice} from './utils/embeds.js';
 import {CONTROL_COMMANDS, SKIP_COMMANDS, decideControl} from './utils/dj.js';
 import QueuePersistence from './services/queue-persistence.js';
+import RestartCoordinator from './services/restart-coordinator.js';
+import {isRestarting, RESTART_NOTICE} from './utils/restart-state.js';
 import {prepareCustomEmojis} from './utils/custom-emojis.js';
 import {setAutoplayClient} from './services/autoplay.js';
 import {startRadioSupervisor} from './services/radio-supervisor.js';
@@ -145,6 +147,12 @@ export default class {
           // Nur-Radio-Modus: abspielen und steuern darf nur der Bot-Besitzer.
           if (interaction.commandName === 'play' || CONTROL_COMMANDS.has(interaction.commandName)
             || (interaction.commandName === 'favorites' && interaction.options.getSubcommand() === 'use')) {
+            // Vor einem Neustart laufen die Songs nur noch zu Ende. Ausmachen geht weiterhin.
+            if (isRestarting() && !['stop', 'disconnect'].includes(interaction.commandName)) {
+              await interaction.reply({embeds: [notice('info', '🔄 Neustart steht an', RESTART_NOTICE)], ephemeral: true});
+              return;
+            }
+
             const denial = await radioModeDenial(interaction.user.id, interaction.guild.id);
             if (denial) {
               await interaction.reply({embeds: [notice('info', '📻 Nur Radio', denial.charAt(0).toUpperCase() + denial.slice(1))], ephemeral: true});
@@ -177,6 +185,11 @@ export default class {
           }
         } else if (interaction.isButton()) {
           if (interaction.customId.startsWith(SESSION_BUTTON_PREFIX)) {
+            if (isRestarting()) {
+              await interaction.reply({embeds: [notice('info', '🔄 Neustart steht an', RESTART_NOTICE)], ephemeral: true});
+              return;
+            }
+
             await container.get<SessionPlayer>(TYPES.Services.SessionPlayer).handleButton(interaction);
             return;
           }
@@ -294,8 +307,9 @@ export default class {
 
       // Gespeicherte Warteschlangen nach einem Neustart fortsetzen.
       try {
+        const playerManager = container.get<PlayerManager>(TYPES.Managers.Player);
         const persistence = new QueuePersistence(
-          container.get<PlayerManager>(TYPES.Managers.Player),
+          playerManager,
           container.get<SessionPlayer>(TYPES.Services.SessionPlayer),
         );
         persistence.start();
@@ -303,7 +317,8 @@ export default class {
           persistence.restore(this.client).catch((error: unknown) => {
             console.error(`Wiederherstellen der Warteschlangen fehlgeschlagen: ${sanitizeErrorForLog(error)}`);
           }).finally(() => {
-            startRadioSupervisor(this.client, container.get<PlayerManager>(TYPES.Managers.Player));
+            startRadioSupervisor(this.client, playerManager);
+            new RestartCoordinator(playerManager, persistence).start();
           });
         }, 1000);
       } catch (error: unknown) {

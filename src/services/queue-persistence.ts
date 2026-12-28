@@ -98,7 +98,7 @@ export default class QueuePersistence {
 
       const current = player.getCurrent();
       const voiceChannelId = player.getVoiceChannelId();
-      if (!current || !voiceChannelId || player.status === STATUS.IDLE) {
+      if (!current || !voiceChannelId || (player.status === STATUS.IDLE && !player.isHeldForRestart)) {
         continue;
       }
 
@@ -108,7 +108,7 @@ export default class QueuePersistence {
         songs: [current, ...player.getQueue()].slice(0, MAX_SAVED_SONGS),
         lastPlayed: player.getHistory().at(-1),
         position: current.isLive ? 0 : player.getPosition(),
-        paused: player.status === STATUS.PAUSED,
+        paused: player.status === STATUS.PAUSED && !player.resumesAfterRestart,
         volume: player.getVolume(),
         loopSong: player.loopCurrentSong,
         loopQueue: player.loopCurrentQueue,

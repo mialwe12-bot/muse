@@ -8,6 +8,7 @@ import {getGuildState} from '../utils/licenses.js';
 import {getRadioSeed, hasOwnerSong, isRadioOnly} from '../utils/radio-mode.js';
 import {startRadioPlayback, switchToRadio} from './autoplay.js';
 import {STATUS} from './player-types.js';
+import {isRestarting} from '../utils/restart-state.js';
 
 /*
  * Hält auf Servern mit Nur-Radio-Modus das Radio am Laufen:
@@ -77,7 +78,7 @@ export const checkRadio = async (guild: Guild, playerManager: PlayerManager, for
     retryAt.delete(guild.id);
   }
 
-  if (busy.has(guild.id) || (retryAt.get(guild.id) ?? 0) > Date.now()) {
+  if (isRestarting() || busy.has(guild.id) || (retryAt.get(guild.id) ?? 0) > Date.now()) {
     return;
   }
 
