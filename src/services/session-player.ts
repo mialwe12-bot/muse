@@ -13,6 +13,7 @@ import {getGuildSettings} from '../utils/get-guild-settings.js';
 import {buildHistoryMessages, buildMoreMessage, buildQueueMessage, buildSessionMessage, buildSessionMessages, SESSION_BUTTON_PREFIX} from '../utils/build-session-message.js';
 import {notice} from '../utils/embeds.js';
 import {decideControl} from '../utils/dj.js';
+import {isRadioOnly} from '../utils/radio-mode.js';
 
 const isMissingMessage = (error: unknown): boolean => Boolean(error && typeof error === 'object' && 'code' in error && error.code === 10008);
 const playbackCommands: Record<string, string> = {
@@ -73,6 +74,10 @@ export default class SessionPlayer {
 
       session = await this.capturedSession(player, captured.id);
       if (!card) {
+        if (session.endedAt && await isRadioOnly(player.guildId)) {
+          throw new Error('Diese Hör-Session ist beendet.');
+        }
+
         card = await originalChannel.send(buildSessionMessage(session, session.endedAt ? undefined : player, defaultQueuePageSize));
         // Persist a late card on its captured record, never on a newer session.
         if (controller.snapshot()?.id !== captured.id) {
@@ -132,6 +137,7 @@ export default class SessionPlayer {
       }
 
       const {defaultQueuePageSize} = await getGuildSettings(player.guildId);
+      const radioOnly = await isRadioOnly(player.guildId);
       let previous: Message | undefined;
       if (session.messageId) {
         try {
@@ -161,7 +167,9 @@ export default class SessionPlayer {
         }
 
         rendered = await this.capturedSession(player, captured.id);
-        await card.edit({...buildSessionMessage(rendered, rendered.endedAt ? undefined : player, defaultQueuePageSize), content: undefined});
+        if (!rendered.endedAt || !radioOnly) {
+          await card.edit({...buildSessionMessage(rendered, rendered.endedAt ? undefined : player, defaultQueuePageSize), content: undefined});
+        }
       } catch (error) {
         await this.restorePublication(player, channel, {card, previous, previousId, captured, queuePageSize: defaultQueuePageSize});
         throw error;
@@ -170,6 +178,11 @@ export default class SessionPlayer {
       // Keep the old receipt. Only an empty standalone player can be removed.
       if (previous && !previous.content) {
         await previous.delete().catch(() => undefined);
+      }
+
+      if (rendered.endedAt && radioOnly) {
+        await this.publishMessages(card, channel, rendered);
+        return;
       }
 
       try {
@@ -216,6 +229,12 @@ export default class SessionPlayer {
               throw error;
             }
           }
+        }
+
+        if (!card && await isRadioOnly(session.guildId)) {
+          // Im Nur-Radio-Modus keinen Rückblick nachreichen.
+          await this.store.markRecovered(session.id);
+          return;
         }
 
         if (!card) {
@@ -510,6 +529,11 @@ export default class SessionPlayer {
   }
 
   private async publishMessages(card: Message, channel: GuildTextBasedChannel, session: ListeningSessionRecord, {player, queuePageSize}: {player?: Player; queuePageSize?: number} = {}): Promise<void> {
+    if ((session.endedAt || !player?.getCurrent()) && await isRadioOnly(session.guildId)) {
+      await this.removeRecap(card, channel, session);
+      return;
+    }
+
     const [first, ...history] = buildSessionMessages(session, player, queuePageSize);
     await card.edit({...first, content: undefined});
     await this.historyPublisher.publish(channel, {...session, channelId: card.channelId, messageId: card.id}, history, {force: Boolean(session.endedAt)});
@@ -517,6 +541,32 @@ export default class SessionPlayer {
       await this.store.markRecovered(session.id);
       this.historyPublisher.forget(session.id);
     }
+  }
+
+  /** Nur-Radio-Modus: statt eines Session-Rückblicks verschwindet die Player-Karte. */
+  private async removeRecap(card: Message, channel: GuildTextBasedChannel, session: ListeningSessionRecord): Promise<void> {
+    if (!session.endedAt) {
+      // Kurze Lücke zwischen zwei Songs: Die Karte bleibt, bis der nächste läuft.
+      return;
+    }
+
+    // Ohne Seiten werden auch schon gesendete Fortsetzungen gelöscht.
+    await this.historyPublisher.publish(channel, {...session, channelId: card.channelId, messageId: card.id}, [], {force: true});
+    try {
+      if (card.content) {
+        // Die Antwort auf /play bleibt stehen, nur ohne Player.
+        await card.edit({embeds: [], components: []});
+      } else {
+        await card.delete();
+      }
+    } catch (error) {
+      if (!isMissingMessage(error)) {
+        throw error;
+      }
+    }
+
+    await this.store.markRecovered(session.id);
+    this.historyPublisher.forget(session.id);
   }
 
   private async canReadSession(interaction: ButtonInteraction, session: ListeningSessionRecord): Promise<boolean> {
