@@ -10,7 +10,8 @@ import av
 import numpy as np
 from piper import PiperVoice
 
-TEXT = "Achtung: Der Bot wird jetzt kurz neu gestartet. Danach geht es gleich weiter."
+# „Bott“, weil die Stimme „Bot“ wie „Boot“ ausspricht.
+TEXT = "Achtung: Der Bott wird jetzt kurz neu gestartet. Danach geht es gleich weiter."
 RATE = 48000
 TARGET = Path(__file__).resolve().parents[2] / "src" / "assets" / "audio" / "neustart.ogg"
 
