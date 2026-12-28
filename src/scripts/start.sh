@@ -2,17 +2,20 @@
 # Startet den Bot so, dass Stoppen und Neustarten im Pelican-Panel erst die
 # laufenden Songs und die Ansage abwartet (siehe services/restart-coordinator.ts).
 #
-# Der Container schickt SIGINT an alle Prozesse auf einmal. Yarn und ffmpeg
-# würden dabei sofort beendet, deshalb läuft der Bot in einer eigenen Sitzung,
-# und nur dieses Skript nimmt das Signal an.
-#
 # Startbefehl im Panel: ...; bash src/scripts/start.sh
+# Stopp-Befehl im Egg: stop
+# (Nicht ^C: Nach einem Signal beendet Pelican den Container schon nach
+# 10 Sekunden hart, nach einem Konsolenbefehl erst nach 10 Minuten.)
+#
+# Signale gehen im Container an alle Prozesse auf einmal. Yarn und ffmpeg würden
+# dabei sofort beendet, deshalb läuft der Bot in einer eigenen Sitzung, und nur
+# dieses Skript nimmt sie an.
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 1
 
 DATA="${DATA_DIR:-data}"
 COMMAND=("$@")
 [ ${#COMMAND[@]} -eq 0 ] && COMMAND=(yarn start)
-# Pelican beendet den Container 10 Minuten nach dem Stoppen hart.
+# Etwas weniger als die 10 Minuten, nach denen Pelican hart beendet.
 MAX_WAIT="${RESTART_MAX_WAIT:-540}"
 # Meldet sich der Bot so lange nicht, startet er noch oder hängt.
 ANSWER_TIMEOUT="${RESTART_ANSWER_TIMEOUT:-10}"
@@ -20,6 +23,7 @@ ANSWER_TIMEOUT="${RESTART_ANSWER_TIMEOUT:-10}"
 mkdir -p "$DATA"
 rm -f "$DATA/restart-request.json" "$DATA/restart-status"
 since=
+line=
 
 request_stop() {
   [ -n "$since" ] && return
@@ -34,8 +38,19 @@ setsid "${COMMAND[@]}" &
 bot=$!
 
 while kill -0 "$bot" 2>/dev/null; do
-  sleep 1 &
-  wait $!
+  # Wartet höchstens eine Sekunde auf eine Eingabe in der Konsole.
+  # Läuft die Zeit mitten in der Eingabe ab, kommt der Rest beim nächsten Mal.
+  part=
+  read -r -t 1 part
+  result=$?
+  line="$line$part"
+  if [ "$result" -eq 0 ]; then
+    [ "${line%$'\r'}" = stop ] && request_stop
+    line=
+  elif [ "$result" -le 128 ]; then
+    # Keine Konsole angeschlossen: read kehrt sofort zurück.
+    sleep 1
+  fi
   if [ -n "$since" ] && [ ! -s "$DATA/restart-status" ] && [ $((SECONDS - since)) -ge "$ANSWER_TIMEOUT" ]; then
     echo "Der Bot antwortet nicht, beende ihn direkt."
     kill -TERM -- "-$bot" 2>/dev/null
