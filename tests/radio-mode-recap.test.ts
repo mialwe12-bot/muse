@@ -85,6 +85,21 @@ describe('Session-Rückblick im Nur-Radio-Modus', () => {
     expect(f.card.edit).toHaveBeenCalledExactlyOnceWith({embeds: [], components: []});
   });
 
+  it('zeigt den Player ohne Buttons und bringt sie nach dem Ausschalten zurück', async () => {
+    const f = setup({ended: false, messageId: null});
+    const components = (mock: {mock: {calls: unknown[][]}}) => (mock.mock.calls.at(-1)![0] as {components: unknown[]}).components;
+    await f.service.ensureMessage(f.player as never, f.channel as never);
+    expect(components(f.channel.send)).toEqual([]);
+
+    f.session.messageId = '100';
+    await f.update();
+    expect(components(f.card.edit)).toEqual([]);
+
+    mocks.radioOnly = false;
+    await f.update();
+    expect(components(f.card.edit)).toHaveLength(2);
+  });
+
   it('zeigt den laufenden Player, aber weder in Song-Lücken noch am Ende einen Rückblick', async () => {
     const f = setup({ended: false});
     await f.service.ensureMessage(f.player as never, f.channel as never);

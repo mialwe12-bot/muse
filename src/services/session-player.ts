@@ -78,7 +78,7 @@ export default class SessionPlayer {
           throw new Error('Diese Hör-Session ist beendet.');
         }
 
-        card = await originalChannel.send(buildSessionMessage(session, session.endedAt ? undefined : player, defaultQueuePageSize));
+        card = await originalChannel.send(await this.buildCard(session, session.endedAt ? undefined : player, defaultQueuePageSize));
         // Persist a late card on its captured record, never on a newer session.
         if (controller.snapshot()?.id !== captured.id) {
           await this.archivePublication(player, captured.id, card, originalChannel);
@@ -168,7 +168,7 @@ export default class SessionPlayer {
 
         rendered = await this.capturedSession(player, captured.id);
         if (!rendered.endedAt || !radioOnly) {
-          await card.edit({...buildSessionMessage(rendered, rendered.endedAt ? undefined : player, defaultQueuePageSize), content: undefined});
+          await card.edit({...await this.buildCard(rendered, rendered.endedAt ? undefined : player, defaultQueuePageSize), content: undefined});
         }
       } catch (error) {
         await this.restorePublication(player, channel, {card, previous, previousId, captured, queuePageSize: defaultQueuePageSize});
@@ -459,7 +459,7 @@ export default class SessionPlayer {
         this.installUpdater(player, channel, retained, {sessionId: captured.id, queuePageSize});
       }
 
-      const payload = buildSessionMessage(restored ?? captured, current?.id === captured.id ? player : undefined, queuePageSize);
+      const payload = await this.buildCard(restored ?? captured, current?.id === captured.id ? player : undefined, queuePageSize);
       await retained.edit({...payload, content: undefined}).catch(() => {
         if (current?.id === captured.id) {
           player.refreshPlayingMessage();
@@ -534,13 +534,19 @@ export default class SessionPlayer {
       return;
     }
 
-    const [first, ...history] = buildSessionMessages(session, player, queuePageSize);
-    await card.edit({...first, content: undefined});
+    const [, ...history] = buildSessionMessages(session, player, queuePageSize);
+    await card.edit({...await this.buildCard(session, player, queuePageSize), content: undefined});
     await this.historyPublisher.publish(channel, {...session, channelId: card.channelId, messageId: card.id}, history, {force: Boolean(session.endedAt)});
     if (session.endedAt) {
       await this.store.markRecovered(session.id);
       this.historyPublisher.forget(session.id);
     }
+  }
+
+  /** Player-Karte; im Nur-Radio-Modus ohne Buttons, weil dort niemand steuern soll. */
+  private async buildCard(session: ListeningSessionRecord, player?: Player, queuePageSize?: number) {
+    const card = buildSessionMessage(session, player, queuePageSize);
+    return await isRadioOnly(session.guildId) ? {...card, components: []} : card;
   }
 
   /** Nur-Radio-Modus: statt eines Session-Rückblicks verschwindet die Player-Karte. */
